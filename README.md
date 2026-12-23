@@ -1,8 +1,8 @@
-# DM40 Direct · 蓝牙万用表纯网页版
+# DM40 Standalone · 蓝牙万用表纯网页版
 
 用浏览器直接连接 DM40，查看实时读数、波形和原始报文。整个程序是一个 HTML 文件，不需要安装 .NET、启动服务或联网加载图表库。
 
-[下载单文件 HTML](https://github.com/WSxuqinrui/DM40-Direct/releases/latest/download/DM40-Direct.html) · [查看版本](https://github.com/WSxuqinrui/DM40-Direct/releases) · [手机界面](docs/mobile.png) · [Windows 局域网版](https://github.com/WSxuqinrui/DM40-LAN)
+[下载单文件 HTML](https://github.com/WSxuqinrui/DM40-Standalone/releases/latest/download/DM40-Direct.html) · [查看版本](https://github.com/WSxuqinrui/DM40-Standalone/releases) · [手机界面](docs/mobile.png) · [Windows 局域网版](https://github.com/WSxuqinrui/DM40-Web)
 
 ![DM40 纯网页版示例回放](docs/desktop.png)
 
@@ -19,7 +19,7 @@
 | --- | --- |
 | Windows + Chrome / Edge | 首选桌面直连。需要系统蓝牙、浏览器授权和安全上下文。 |
 | Android + Chrome | 推荐通过 HTTPS 打开该 HTML，再授权蓝牙访问。 |
-| iPhone Safari 或无法使用 Web Bluetooth 的浏览器 | 可尝试 CSV 回放。需要实时查看时，使用 [DM40-LAN](https://github.com/WSxuqinrui/DM40-LAN) 由 Windows 电脑连接仪表。 |
+| iPhone Safari 或无法使用 Web Bluetooth 的浏览器 | 可尝试 CSV 回放。需要实时查看时，使用 [DM40-Web](https://github.com/WSxuqinrui/DM40-Web) 由 Windows 电脑连接仪表。 |
 
 局域网普通 HTTP 地址通常不能调用 Web Bluetooth。遇到无法选择设备时，检查浏览器支持、权限、仪表名称和占用情况。详情见 [Web Bluetooth](https://developer.chrome.com/docs/capabilities/bluetooth)。连续 10 秒没有有效测量帧时会断开，已采集数据仍可导出。回放文件最大 16 MiB、10 万行。
 
