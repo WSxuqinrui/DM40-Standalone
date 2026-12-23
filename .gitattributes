@@ -1,0 +1,4 @@
+* -text
+*.png binary
+*.min.js -diff
+DM40-Direct.html -diff
