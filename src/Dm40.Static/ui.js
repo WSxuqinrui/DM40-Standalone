@@ -14,6 +14,7 @@ let s,points=[],frames=[],freeze=false,paused=false,drag=false,tab='monitor',las
 const toast=m=>{text('toast',m);visible('toast',true);clearTimeout(toastTimer);toastTimer=setTimeout(()=>visible('toast',false),3500)};
 
 $('connect').onclick=()=>{
+ if(openDmBusy())return toast('请先在 OpenDM40 页断开连接。');
  const b = session.bridge;
  if(b.state==='disconnected'){
   if(session.canReplace())session.meter.start();
@@ -40,13 +41,16 @@ $('span').onchange=()=>plot(true);
 $('home').onclick=()=>plot(true);
 $('expand').onclick=()=>{document.querySelector('.wave').classList.toggle('full');chart.resize()};
 document.onkeydown=e=>{if(e.key==='Escape')document.querySelector('.wave').classList.remove('full')};
-for(const id of ['monitor','scopeTab','packets'])$(id).onclick=()=>{
+for(const id of ['monitor','scopeTab','packets','openProtocol'])$(id).onclick=()=>{
  tab=id;
  visible('instrument',id==='monitor');visible('scopePanel',id==='scopeTab');
- visible('meterBar',id!=='scopeTab');
+ const scpi=id==='openProtocol';
+ visible('meterBar',id!=='scopeTab'&&!scpi);
+ visible('connect',!scpi);
+ openDmPage(scpi);
  if(id==='scopeTab')openScope();
  visible('dashboard',id==='monitor');visible('raw',id==='packets');
- for(const n of ['monitor','scopeTab','packets'])$(n).classList.toggle('on',n===id);
+ for(const n of ['monitor','scopeTab','packets','openProtocol'])$(n).classList.toggle('on',n===id);
  if(id==='monitor'){chart.resize();plot(true)}else if(id==='packets')raw();
 };
 $('filter').oninput=raw;

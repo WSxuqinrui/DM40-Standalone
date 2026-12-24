@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#101214"><title>DM40 Meter Studio · 浏览器直连</title>
+<meta name="theme-color" content="#101214"><title>DM40 Standalone 1.2.0 · 浏览器直连</title>
 <link rel="icon" href="data:,"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
 <style>/* STYLES */
 .tools #connect span{display:inline;max-width:115px;text-overflow:ellipsis;overflow:hidden}
@@ -15,10 +15,11 @@
 <body>
 <header><div class="head wrap">
 <div class="brand"><b><i data-lucide="activity"></i></b>DM40 <span>Meter Studio</span><small>浏览器直连</small></div>
-<nav><button class="on" id="monitor"><i data-lucide="chart-spline"></i>测量监控</button><button id="scopeTab"><i data-lucide="activity"></i>示波分析</button><button id="packets"><i data-lucide="square-terminal"></i>原始报文</button></nav>
+<nav><button class="on" id="monitor"><i data-lucide="chart-spline"></i>测量监控</button><button id="scopeTab"><i data-lucide="activity"></i>示波分析</button><button id="packets"><i data-lucide="square-terminal"></i>原始报文</button><button id="openProtocol"><i data-lucide="cable"></i>OpenDM40</button></nav>
 <div class="tools"><button id="connect" class="accent"><i data-lucide="bluetooth"></i><span>连接仪表</span></button></div>
 </div></header>
 <main class="wrap">
+<section id="openTab" aria-label="OpenDM40 SCPI" hidden></section>
 <div class="bar" id="meterBar">
 <div class="row"><span id="signal" class="badge">示例回放</span><span id="src"></span></div>
 <div class="row"><button id="import"><i data-lucide="folder-open"></i>打开 CSV</button><input id="file" type="file" accept=".csv,text/csv" hidden>
