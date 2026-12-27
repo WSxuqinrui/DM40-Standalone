@@ -14,6 +14,7 @@ function fakeBluetooth() {
     if (state.busy) state.overlap = true;
     state.busy = true;
     state.writes.push(bytes[3]);
+    if (state.blockRead && bytes[3]===9) await new Promise(resolve=>state.release=resolve);
     await new Promise(resolve=>setTimeout(resolve,12));
     state.busy = false;
   }};
@@ -108,6 +109,24 @@ async function run() {
     await page.waitForSelector('#columnForm',{state:'hidden'});
     assert.match(await read('scopeMeta'),/200 kHz/);
     await page.click('#monitor');
+    const load = data=>page.setInputFiles('#file',{name:'test.csv',mimeType:'text/csv',buffer:Buffer.from(data)});
+    await load([
+      'Timestamp,Value,Unit,Mode,Range,Aux1,Aux2,Alarm',
+      '2026-01-01 12:00:00.000,1,A,ADC,AUTO,,,',
+      '2026-01-01 12:00:01.000,2,V,VDC,AUTO,,,',
+      '2026-01-01 12:00:02.000,3,V,VDC,AUTO,,,'
+    ].join('\n'));
+    await wait('signal','CSV 回放');
+    await page.fill('#high','1');
+    await page.click('#enabled');
+    await page.locator('#seek').press('ArrowLeft');
+    await wait('value','2.0000');
+    assert.equal(await page.isChecked('#enabled'),true,'Seek within VDC should retain thresholds');
+    await page.locator('#seek').press('Home');
+    await wait('mode','直流电流');
+    assert.equal(await page.isChecked('#enabled'),false);
+    await page.click('#sample');
+    await wait('count','64 个样本');
     await page.click('#play');
     await page.waitForTimeout(330);
     await page.click('#play');
@@ -122,6 +141,17 @@ async function run() {
     assert.deepEqual(await page.evaluate(()=>fake.writes.slice(0,2)),[8,9]);
     await page.evaluate(()=>fake.send(8,8,30000));
     await wait('value','3.0000');
+    await wait('mode','直流电压');
+    // Hold the read write open so the AUTO request queues behind it. A physical
+    // switch to capacitance while queued invalidates the old range command.
+    await page.evaluate(()=>{fake.blockRead=true;fake.send(8,8,30000)});
+    await page.waitForFunction(()=>!!fake.release);
+    await page.click('#autoMode');
+    await page.evaluate(()=>{fake.send(3,4,250);fake.blockRead=false;fake.release()});
+    await page.waitForFunction(()=>!fake.busy);
+    assert.equal(await page.evaluate(()=>fake.writes.includes(3)),false,'No queued AUTO write after mode change');
+    assert.match(await read('controlStatus'),/未发送/);
+    await page.evaluate(()=>fake.send(8,8,30000));
     await wait('mode','直流电压');
     await page.selectOption('#targetMode','res');
     await page.click('#switchMode');
@@ -169,7 +199,6 @@ async function run() {
     await wait('signal','已断开');
     assert.equal(await read('value'),'OL');
     assert.equal((await save('#export')).trim().split('\n').length,4);
-    const load = data=>page.setInputFiles('#file',{name:'test.csv',mimeType:'text/csv',buffer:Buffer.from(data)});
     await load(csv);
     await wait('signal','CSV 回放');
     await wait('value','1.0000');

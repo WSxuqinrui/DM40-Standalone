@@ -131,6 +131,24 @@ test('single canonical read-only query; no writes, control characters or side ef
   assert.deepEqual(trace, ['SOUR:FREQ?']);
 });
 
+test('manual OUTP? reports the same state as the generator without a second query', async () => {
+  const { device, trace } = fake({ 'OUTP?': ['1', '0', '?'] });
+  assert.deepEqual(await device.queryResult(' :outp? '), { reply: '1', output: true });
+  assert.deepEqual(await device.queryResult('OUTP?'), { reply: '0', output: false });
+  assert.deepEqual(await device.queryResult('FETC?'), { reply: '+1.25E+00' });
+  await assert.rejects(device.queryResult('OUTP?'), fatal);
+  assert.deepEqual(trace, ['OUTP?', 'OUTP?', 'FETC?', 'OUTP?']);
+});
+
+test('generator readback rejects inconsistent amplitude and offset but allows NR3 rounding', async () => {
+  for (const offset of ['0.74', '2.26']) {
+    const { device } = fake({ 'SOUR:VOLT:OFFS?': offset });
+    await assert.rejects(device.readGenerator(), fatal);
+  }
+  const { device } = fake({ 'SOUR:VOLT?': '2.222223', 'SOUR:VOLT:OFFS?': '1.111111' });
+  assert.equal((await device.readGenerator()).amplitude, 2.222223);
+});
+
 test('invalid settings cannot touch the link', async () => {
   const { device, trace } = fake();
   for (const patch of [{ shape: 'SIN;OUTP ON' }, { frequency: 0 }, { frequency: 1.1 },
@@ -149,7 +167,7 @@ test('configure gates on output, writes one compound message and verifies all re
   await assert.rejects(device.configure(sine), retry);
   await assert.rejects(device.configure(sine), fatal);
   assert.deepEqual(trace.splice(0), ['OUTP?', 'OUTP?']);
-  await device.configure({ ...sine, shape: 'sin' });
+  assert.deepEqual(await device.configure({ ...sine, shape: 'sin' }), sine);
   assert.deepEqual(trace, ['OUTP?', 'SOUR:FUNC SIN;SOUR:FREQ 1000;SOUR:VOLT:OFFS AUTO;SOUR:VOLT 1.5;SOUR:VOLT:OFFS 1.25;SOUR:FUNC:SQU:DCYC 50',
     'SOUR:FUNC?', 'SOUR:FREQ?', 'SOUR:VOLT?', 'SOUR:VOLT:OFFS?', 'SOUR:FUNC:SQU:DCYC?', 'OUTP?']);
   assert.deepEqual(await device.readGenerator(), sine);
@@ -174,7 +192,7 @@ test('G9 wire precision and DAC square timing tolerances', async () => {
 test('PWM verifies nearest timer divisor and quantized duty', async () => {
   const { device, values } = fake({ 'SOUR:FUNC?': 'SQU', 'SOUR:VOLT?': '3',
     'SOUR:VOLT:OFFS?': '1.5', 'SOUR:FREQ?': '9.523810E6', 'SOUR:FUNC:SQU:DCYC?': '52.38' });
-  await device.configure(pwm);
+  assert.deepEqual(await device.configure(pwm), { ...pwm, frequency: 9523810, duty: 52.38 });
   await assert.rejects(device.configure({ ...pwm, frequency: 10000000 }), fatal);
   values['SOUR:FUNC:SQU:DCYC?'] = '50';
   await assert.rejects(device.configure(pwm), fatal);

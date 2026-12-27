@@ -318,13 +318,14 @@
         case 'meter': next.meter = await meter.readMeter(); next.meterAt = now(); break;
         case 'power': next.power = await meter.readPower(); next.powerAt = now(); break;
         case 'wave': next.wave = await meter.readWave(); next.waveAt = now(); break;
-        case 'query': next.reply = await meter.query(el('command').value); break;
+        case 'query': Object.assign(next, await meter.queryResult(el('command').value)); break;
         case 'generator': await refreshGenerator(); break;
         case 'configure': {
           const g = parameters();
           if (!valid() || !confirm('确认写入发生器参数？\n' + summary(g)) || !valid()) return;
-          await meter.configure(g);
-          await refreshGenerator();
+          next.generator = await meter.configure(g);
+          next.output = false; // configure verified OUTP? with these settings.
+          next.generatorAt = now();
           break;
         }
         case 'on': {

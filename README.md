@@ -1,4 +1,4 @@
-# DM40 Standalone v1.2.0 · 原厂 BLE 与 OpenDM40 双协议纯网页版
+# DM40 Standalone v1.2.1 · 原厂 BLE 与 OpenDM40 双协议纯网页版
 
 默认使用原厂 BLE，可在 OpenDM40 页通过 WebUSB 或经典蓝牙 SPP 连接已运行第三方固件的仪表。整个程序是一个 HTML 文件，不需要安装 .NET、启动服务或联网加载图表库。
 
@@ -73,7 +73,8 @@
 - 波形和最大值、最小值、平均值、峰峰值按当前档位和单位统计。换档或换单位后重新统计，并清空旧阈值。过载显示 `OL`，不计入有效数值。
 - 在“阈值报警”填写上限或下限后开启开关，可选声音提醒。后台标签页、休眠和断线可能影响报警，不能代替硬件保护。
 - “原始报文”可查看和搜索最近 250 帧 HEX 数据。波形最多保留 6000 点，表格显示最近 100 条。
-- CSV 为 UTF-8，按时间升序。表头为 `Timestamp,Value,Unit,Mode,Range,Aux1,Aux2,Alarm`。时间格式 `yyyy-MM-dd HH:mm:ss.fff`。Value 为归一化数值，例如 1.2 kΩ 存为 `1200,kΩ`，不要再将数值除以 1000。见[示例文件](replay-test.csv)。
+- CSV 为 UTF-8，按时间升序。表头为 `Timestamp,Value,Unit,Mode,Range,Aux1,Aux2,Alarm`。时间格式 `yyyy-MM-dd HH:mm:ss.fff`。Value 为归一化数值，例如 1.2 kΩ 存为 `1200,kΩ`，回放时显示 1.2 kΩ。微安、微法的前缀支持 `u`、`µ` 和 `μ`。见[示例文件](replay-test.csv)。
+- 拖动回放进度后，统计只计算当前位置所在档位和单位的连续样本，导出仍包含整个文件以及原有的辅助数值和报警字段。
 
 ## 源码与验证
 
@@ -81,7 +82,7 @@
 
 ```sh
 node src/Dm40.Static/build.cjs
-node --test tests/wire.test.cjs tests/dm40-scope.test.cjs tests/scpi.test.cjs tests/scpi-link.test.cjs
+node --test tests/wire.test.cjs tests/session.test.cjs tests/dm40-scope.test.cjs tests/scpi.test.cjs tests/scpi-link.test.cjs
 ```
 
 输出为根目录的 `DM40-Direct.html`。可选的浏览器测试需要 Playwright 和 Chromium：

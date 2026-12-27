@@ -1,6 +1,6 @@
 'use strict';
 const $=id=>document.getElementById(id);
-const text=(id,s)=>$(id).textContent=s;
+const text=(id,s)=>{const el=$(id);if(el.textContent!==s)el.textContent=s};
 const visible=(id,on)=>$(id).hidden=!on;
 const names={VDC:'直流电压',VAC:'交流电压','VDC+AC':'交直流电压',ADC:'直流电流',AAC:'交流电流','ADC+AC':'交直流电流',RES:'电阻',RES_ONLINE:'在线电阻',CAP:'电容',CONT:'通断',DIODE:'二极管',FREQ:'频率',TEMP:'温度'};
 const colors={trace:'#51e3bb',muted:'#95a0a6',grid:'#31373a',red:'#ff826c'};
@@ -93,29 +93,32 @@ for(const id of ['low','high','enabled'])$(id).onchange=()=>{
 function receive(data){
  s=data;
  if(s.reset){
-  points=[];frames=[];previous='';alarmEvents=[];freeze=false;paused=false;
+  points=s.samples.slice(-chartLimit);frames=[];previous='';alarmEvents=[];freeze=false;paused=false;
   text('freeze','暂停波形');text('stoplog','暂停');
  }
  let switched=false;
  const tail=s.samples.at(-1);
- for(const p of s.samples){
+ // On seek, earlier modes in the history are not new mode transitions.
+ for(const p of s.reset?s.samples.slice(-1):s.samples){
   const key=p.mode+'|'+p.unit;
   if(lastMode&&key!==lastMode){
-   switched=true;previous='';
+   switched=true;previous='';alarmEvents=[];
    $('enabled').checked=false;$('low').value='';$('high').value='';
   }
   lastMode=key;
-  points.push(p);
-  if(!s.reset)testAlarm(p);
+  if(!s.reset)points.push(p);
+  testAlarm(p);
  }
- if(switched&&!s.reset)toast('已切换到'+(names[tail.mode]||tail.mode)+'，阈值已复位');
- if(points.length>6000)points.splice(0,points.length-6000);
+ if(switched&&!s.reset){
+  freeze=false;text('freeze','暂停波形');
+  toast('已切换到'+(names[tail.mode]||tail.mode)+'，阈值已复位');
+ }
+ if(points.length>chartLimit)points.splice(0,points.length-chartLimit);
  frames=frames.concat(s.frames).slice(-250);
- if(s.reset&&tail)testAlarm(tail);
- render();if(s.reset||tail)plot(s.reset||switched);
+ render(s.reset||!!tail);if(s.reset||tail)plot(s.reset||switched);
  if(tab==='packets')raw();
 }
-function render(){
+function render(refreshReadings=true){
  if(!s)return;
  const b=s.bridge,connected=b.state==='connected',live=s.source==='live',p=points.at(-1),unit=p?.unit||'',stats=s.stats;
  const label={connected:'断开仪表',disconnected:'连接仪表',connecting:'取消连接',scanning:'选择仪表'};
@@ -146,6 +149,8 @@ function render(){
  const d=s.deviceInfo;
  text('battery',d?('电量 '+d.batteryLevel+'/5'+(d.charging?' · 充电中':'')):'');
  $('secondary').replaceChildren(row(d?[d.hold?'HOLD':'',d.locked?'LOCK':'',d.secondaryText+d.secondaryUnit,d.thirdText+d.thirdUnit].filter(Boolean).join(' '):live?'BLE':'CSV'),row(p?clock(p.time,true):'--:--:--'));
+ // Preserve table rows on playback ticks without new readings.
+ if(!refreshReadings)return;
  text('count',stats.count+' 个样本');
  for(const k of ['max','min','mean','delta']){
   const v=stats.count?fmt(k==='delta'?stats.max-stats.min:stats[k]):'—';
@@ -185,7 +190,7 @@ function plot(reset=false){
  chart.setOption({
   animation:false,grid:{top:25,left:6,right:22,bottom:9,containLabel:true},
   tooltip:{trigger:'axis',confine:true,renderMode:'richText',backgroundColor:'#252c2f',borderColor:colors.grid,textStyle:{color:'#fff'},formatter:a=>a.length?clock(a[0].value[0],true)+'\n'+fmt(a[0].value[1])+' '+unit:''},
-  dataZoom:[{type:'inside',filterMode:'none',zoomOnMouseWheel:true,moveOnMouseMove:true}],
+  dataZoom:[{type:'inside',filterMode:'filter',zoomOnMouseWheel:true,moveOnMouseMove:true}],
   xAxis:{...axis,type:'time',splitNumber:$('chart').clientWidth>500?6:3,axisLabel:{...axis.axisLabel,formatter:t=>clock(t),margin:14}},
   yAxis:{...axis,type:'value',min:lo-pad,max:hi+pad,splitNumber:5,axisLabel:{...axis.axisLabel,formatter:n=>Number(n.toPrecision(7)).toString(),margin:12}},
   series:[{type:'line',showSymbol:values.length===1,symbol:'circle',symbolSize:6,clip:true,sampling:'lttb',data:values,

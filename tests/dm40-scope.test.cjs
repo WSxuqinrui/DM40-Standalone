@@ -54,6 +54,27 @@ test("Chinese units, separate unit row, bare units and decimal seconds", () => {
     close(parse("0,0\n.001,1").dt, 0.001);
 });
 
+test("delimiters within quoted headings do not override the CSV separator", () => {
+    const csv = '"Note; ""a,b""\t","Time(ms)",CH1(mV)\r"foo;bar",0,500\r\n"foo\tbar",1,-500';
+    const data = parse(csv);
+    close(data.dt, 0.001);
+    assert.deepEqual([...data.volts], [0.5, -0.5]);
+    assert.throws(() => parse(csv + "\n\n// comment\nbad,2,NaN"), /第 6 行/);
+});
+
+test("unit rows retain the channel order and scale full unit names", () => {
+    const csv = "Index,Time,CH2,CH1\n-,ms,mV,mV\n0,5,123,999\n1,6,125,1000";
+    const data = parse(csv);
+    close(data.dt, 0.001);
+    close(data.volts[0], 0.999);
+    close(parse(csv, { voltageColumn: 2 }).volts[0], 0.123);
+    for (const header of ["Time (milliseconds),CH1 (millivolts)", "Time,Channel 1\n(milliseconds),(millivolts)"]) {
+        const sample = parse(header + "\n0,500\n2,-500");
+        close(sample.dt, 0.002);
+        assert.deepEqual([...sample.volts], [0.5, -0.5]);
+    }
+});
+
 test("manual zero-based mapping and units override labels", () => {
     const data = parse("CH1,Time(s),CH2(V)\n3,0,1000\n4,1000,-1000", {
         timeColumn: 1, voltageColumn: 2, timeUnit: "us", voltageUnit: "mV"
@@ -97,6 +118,13 @@ test("stats use all samples, including DC, and interpolate rising edges", () => 
     close(stats.frequency, 250);
     assert.equal(analyze(parse("Time,V\n0,1\n1,2")).frequency, null);
     assert.equal(analyze(tone(64, 0)).frequency, null);
+});
+
+test("low duty cycle pulse trains still re-arm the frequency estimate", () => {
+    const time = Array.from({ length: 500 }, (_, i) => i / 1000);
+    const volts = time.map((_, i) => i % 100 === 50 ? 3 : 0);
+    close(analyze({ time, volts }).frequency, 10);
+    close(analyze({ time, volts: volts.map(v => v - 2) }).frequency, 10);
 });
 
 test("FFT removes DC, returns single-sided Hann amplitudes and leaves the source intact", () => {
@@ -162,4 +190,35 @@ test("500000 samples accepted, next sample rejected rather than truncated", () =
     const options = { timeColumn: -1, intervalUs: 1 };
     assert.equal(parse(csv, options).volts.length, 500000);
     assert.throws(() => parse(csv + "2", options), /500000/);
+});
+
+test("zoom draws the original samples in the visible range; FFT reports its actual window", async () => {
+    const echarts = require("../src/Dm40.Web/wwwroot/echarts.min.js");
+    const graph = echarts.init(null, null, { renderer: "svg", ssr: true, width: 480, height: 300 });
+    const elements = {};
+    const $ = id => elements[id] ??= {
+        value: "", classList: { toggle() {} }, add() {}, replaceChildren() {}, reset() {}
+    };
+    const ui = {
+        DM40Scope: context.DM40Scope, echarts: { init: () => graph },
+        document: { addEventListener() {} }, Option: class {}, ResizeObserver: class { observe() {} },
+        $, row: () => ({ append() {} }), visible() {}, text: (id, value) => $(id).textContent = value,
+        colors: {}, TextDecoder, Float64Array
+    };
+    try {
+        vm.runInNewContext(readFileSync(join(__dirname, "../src/Dm40.Static/instruments.js"), "utf8") + "\nopenScope();", ui);
+        $("timeScale").value = $("voltScale").value = "auto";
+        const csv = "Time(ms),CH1(V)\n" + Array.from({ length: 10001 }, (_, i) => i + "," + (i % 100)).join("\n");
+        await $("oscFile").onchange({ target: { files: [{ name: "zoom.csv", arrayBuffer: () => Buffer.from(csv) }] } });
+        assert.equal($("scopeName").textContent, "zoom.csv");
+        graph.dispatchAction({ type: "dataZoom", start: 20, end: 21 });
+        const series = graph.getModel().getSeries()[0];
+        assert.equal(series.getData().count(), 101);
+        close(series.getDataParams(1).value[0], 2.001);
+        close(series.getDataParams(1).value[1], 1);
+        $("fftView").onclick();
+        assert.match($("scopeMeta").textContent, /8192 点/);
+    } finally {
+        graph.dispose();
+    }
 });

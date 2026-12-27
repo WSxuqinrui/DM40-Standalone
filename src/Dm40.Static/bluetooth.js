@@ -22,6 +22,8 @@ class BrowserMeter {
     if (c.request) throw Error('上一条控制命令尚未完成。');
     if (command === 'rel' && performance.now() < c.relUntil) throw Error('请勿连续切换 REL。');
     const request = DM40Protocol.controlCommand(command, c.kind);
+    request.kind = c.kind;
+    request.deadline = performance.now() + 3000;
     c.request = request;
     c.message = command.toUpperCase() + ' 等待仪表响应…';
     request.timer = setTimeout(() => {
@@ -97,6 +99,13 @@ class BrowserMeter {
             if (device.gatt.connected === false) return c.lost();
             const request = c.request;
             if (request && !request.sent) {
+              // A read may still be in flight when the user confirms a command.
+              // Check again here even if the browser has delayed our timeout.
+              const now = performance.now();
+              if (now >= request.deadline || now-c.lastValid >= 3000 || c.kind !== request.kind) {
+                this.finishControl(c, '读数已过期或档位已变化，控制命令未发送。');
+                continue;
+              }
               // Leave a read queued for feedback. Never retry a control write.
               request.writing = true;
               await tx.writeValueWithoutResponse(request.frame);

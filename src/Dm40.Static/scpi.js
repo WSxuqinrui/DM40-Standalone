@@ -145,14 +145,14 @@
         offset: number(await this.query('SOUR:VOLT:OFFS?')),
         duty: number(await this.query('SOUR:FUNC:SQU:DCYC?'))
       };
-      if (!inRange(settings)) invalid('发生器回读超出范围。');
+      // The two independent NR3 replies can round in opposite directions.
+      if (!inRange(settings) || settings.offset < settings.amplitude / 2 - 1e-6 ||
+          settings.offset > 3 - settings.amplitude / 2 + 1e-6) invalid('发生器回读超出范围。');
       return settings;
     }
 
     async readOutput() {
-      const state = (await this.query('OUTP?')).trim();
-      if (state !== '1' && state !== '0') invalid('无法确认输出状态。');
-      return state === '1';
+      return (await this.queryResult('OUTP?')).output;
     }
 
     async configure(settings) {
@@ -173,6 +173,7 @@
       if (await this.readOutput() || actual.shape !== s.shape || Math.abs(actual.amplitude - s.amplitude) > 1e-6 ||
           Math.abs(actual.offset - s.offset) > 1e-6 || !timingMatches(s, actual))
         invalid('发生器配置回读不符，请重新读取参数和输出状态。');
+      return actual;
     }
 
     async setOutput(enabled) {
@@ -182,11 +183,18 @@
     }
 
     async query(command) {
+      return (await this.queryResult(command)).reply;
+    }
+
+    async queryResult(command) {
       const key = typeof command === 'string' ? command.replace(/^ +| +$/g, '').toUpperCase().replace(/^:/, '') : '';
       if (!queries.has(key)) throw new TypeError('仅允许白名单内的单条只读 SCPI 查询。');
       const reply = await this.link.query(key);
       if (typeof reply !== 'string') invalid('SCPI 响应无效。');
-      return reply;
+      if (key !== 'OUTP?') return { reply };
+      const state = reply.trim();
+      if (state !== '1' && state !== '0') invalid('无法确认输出状态。');
+      return { reply, output: state === '1' };
     }
   }
 
