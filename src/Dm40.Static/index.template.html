@@ -2,21 +2,22 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#101214"><title>DM40 Standalone 1.2.1 · 浏览器直连</title>
+<meta name="theme-color" content="#101214"><title>DM40 Standalone 1.2.2 · 浏览器直连</title>
 <link rel="icon" href="data:,"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<!-- SETTINGS -->
 <style>/* STYLES */
 .tools #connect span{display:inline;max-width:115px;text-overflow:ellipsis;overflow:hidden}
 #notice{overflow-wrap:anywhere;font-size:14px}
 #src{overflow-wrap:anywhere}
 #secondary{flex-wrap:wrap}
-.brand small{font-size:11px;font-weight:600;color:var(--mint);border:1px solid #305048;border-radius:4px;padding:3px 6px}
+.brand small{font-size:11px;font-weight:600;color:var(--mint);border:1px solid var(--line);border-radius:4px;padding:3px 6px}
 @media(max-width:500px){.bar{flex-direction:column;align-items:flex-start}.stats{grid-template-columns:repeat(2,minmax(0,1fr))}.stats b{font-size:16px}.stats em{display:inline}.brand span{display:none}.tools #connect span{max-width:90px}}
 </style></head>
 <body>
 <header><div class="head wrap">
 <div class="brand"><b><i data-lucide="activity"></i></b>DM40 <span>Meter Studio</span><small>浏览器直连</small></div>
 <nav><button class="on" id="monitor"><i data-lucide="chart-spline"></i>测量监控</button><button id="scopeTab"><i data-lucide="activity"></i>示波分析</button><button id="packets"><i data-lucide="square-terminal"></i>原始报文</button><button id="openProtocol"><i data-lucide="cable"></i>OpenDM40</button></nav>
-<div class="tools"><button id="connect" class="accent"><i data-lucide="bluetooth"></i><span>连接仪表</span></button></div>
+<div class="tools"><button id="preferences" aria-haspopup="dialog" aria-controls="preferencesDialog" title="语言与主题" aria-label="语言与主题"><i data-lucide="languages"></i><b id="localeCode">中文</b><i data-lucide="palette"></i></button><button id="connect" class="accent"><i data-lucide="bluetooth"></i><span>连接仪表</span></button></div>
 </div></header>
 <main class="wrap">
 <section id="openTab" aria-label="OpenDM40 SCPI" hidden></section>
@@ -103,6 +104,24 @@
 <footer><span id="sync">本地处理</span><span id="clock"></span></footer>
 </main>
 
+<dialog id="preferencesDialog" aria-labelledby="preferencesHeading">
+<div class="title"><h2 id="preferencesHeading"><i data-lucide="sliders-horizontal"></i>语言与主题</h2>
+<button id="preferencesClose" aria-label="关闭" title="关闭"><i data-lucide="x"></i></button></div>
+<label class="languageRow" for="language"><span class="row"><i data-lucide="languages"></i>界面语言</span>
+<select id="language">
+<option value="zh-CN" lang="zh-CN">简体中文</option><option value="en" lang="en">English</option>
+<option value="ru" lang="ru">Русский</option><option value="ja" lang="ja">日本語</option><option value="de" lang="de">Deutsch</option>
+</select></label>
+<fieldset class="themes"><legend>界面主题</legend>
+<div class="themeGrid">
+<label><input type="radio" name="theme" value="dark"><span class="themeSample" data-theme="dark" aria-hidden="true"><svg viewBox="0 0 150 42" preserveAspectRatio="none"><path d="M0 28H20L32 19L44 29L60 29L73 7L86 36L96 18L114 24H150"/></svg></span><span>深色</span></label>
+<label><input type="radio" name="theme" value="light"><span class="themeSample" data-theme="light" aria-hidden="true"><svg viewBox="0 0 150 42" preserveAspectRatio="none"><path d="M0 28H20L32 19L44 29L60 29L73 7L86 36L96 18L114 24H150"/></svg></span><span>浅色</span></label>
+<label><input type="radio" name="theme" value="ocean"><span class="themeSample" data-theme="ocean" aria-hidden="true"><svg viewBox="0 0 150 42" preserveAspectRatio="none"><path d="M0 28H20L32 19L44 29L60 29L73 7L86 36L96 18L114 24H150"/></svg></span><span>深海蓝</span></label>
+<label><input type="radio" name="theme" value="contrast"><span class="themeSample" data-theme="contrast" aria-hidden="true"><svg viewBox="0 0 150 42" preserveAspectRatio="none"><path d="M0 28H20L32 19L44 29L60 29L73 7L86 36L96 18L114 24H150"/></svg></span><span>高对比度</span></label>
+<label><input type="radio" name="theme" value="system"><i data-lucide="monitor"></i><span>跟随系统</span></label>
+</div></fieldset>
+<small id="storageWarning" role="status" hidden>浏览器未允许保存设置，本次选择仅在当前页面有效。</small>
+</dialog>
 <div id="toast" role="alert" hidden></div>
 <!-- BUNDLE -->
 </body></html>

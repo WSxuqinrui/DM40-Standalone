@@ -8,10 +8,11 @@ const sources = [
   ...['lucide-LICENSE','echarts-LICENSE','echarts-NOTICE'].map(f=>'/*\n'+read('../../third-party/'+f+'.txt').replaceAll('*/','* /')+'\n*/'),
   read(web+'lucide.min.js'),read(web+'echarts.min.js'),
   'const DEMO = '+JSON.stringify(read('../../replay-test.csv'))+';',
-  ...['protocol.js','bluetooth.js','session.js','scope-data.js','instruments.js','scpi-link.js','scpi.js','opendm.js','ui.js'].map(read)
+  ...['i18n-ui.js','i18n-scope.js','i18n-errors.js','i18n-opendm.js','protocol.js','bluetooth.js','session.js','scope-data.js','instruments.js','scpi-link.js','scpi.js','opendm.js','ui.js'].map(read)
 ];
 const html = read('index.template.html')
-  .replace('/* STYLES */',()=>read(web+'app.css')+'\n'+read(web+'opendm.css'))
+  .replace('<!-- SETTINGS -->',()=>'<script>\n'+read('i18n.js')+'\n</script>')
+  .replace('/* STYLES */',()=>read(web+'app.css')+'\n'+read(web+'opendm.css')+'\n'+read(web+'appearance.css'))
   .replace('<!-- BUNDLE -->',()=>sources.map(s=>'<script>\n'+s.replace(/<\/script/gi,'<\\/script')+'\n</script>').join('\n'));
 fs.writeFileSync(dest,html);
 console.log(dest,Buffer.byteLength(html),'bytes');

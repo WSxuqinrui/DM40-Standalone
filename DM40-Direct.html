@@ -2,65 +2,187 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#101214"><title>DM40 Standalone 1.2.1 · 浏览器直连</title>
+<meta name="theme-color" content="#101214"><title>DM40 Standalone 1.2.2 · 浏览器直连</title>
 <link rel="icon" href="data:,"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
-<style>:root{color-scheme:dark;--bg:#101214;--card:#191c1f;--line:#303437;--fg:#f1f3f5;--muted:#a2aab0;--mint:#51e3bb;--gold:#ffd14a;--red:#ff826c;--mono:Consolas,"Courier New",monospace}
+<script>
+'use strict';
+// The Chinese source text is the fallback. Catalogs are loaded locally before mount.
+const DM40I18n = (() => {
+  const languages = ['zh-CN','en','ru','ja','de'];
+  const themes = ['dark','light','ocean','contrast','system'];
+  const systemLight = window.matchMedia('(prefers-color-scheme: light)');
+  const key = 'dm40.appearance';
+  const root = document.documentElement;
+  const entries = new Map(), patterns = [], bindings = [];
+  let saved;
+  try { saved = JSON.parse(localStorage.getItem(key)); } catch {}
+  let locale = languages.includes(saved?.locale) ? saved.locale : 'zh-CN';
+  let theme = themes.includes(saved?.theme) ? saved.theme : 'dark';
+  function setRoot() {
+    root.lang = locale;
+    root.dataset.theme = theme === 'system' ? (systemLight.matches ? 'light' : 'dark') : theme;
+  }
+  setRoot();
+
+  function add(catalog) {
+    for (const [source,translations] of Object.entries(catalog)) {
+      if (translations.length !== languages.length-1) throw Error('Incomplete translation: '+source);
+      entries.set(source, [source,...translations]);
+      // Match server messages by the fixed parts of the message, never by user data.
+      if (!source.includes('{0}')) continue;
+      const parts = source.split(/\{\d+\}/);
+      const escape = s => s.replace(/[.*+?^$()|[\]{}\\]/g,'\\$&');
+      const pattern = new RegExp('^'+parts.map(escape).join('([\\s\\S]*?)')+'$');
+      patterns.push({source,pattern,specificity:parts.join('').length});
+    }
+    patterns.sort((a,b)=>b.specificity-a.specificity);
+  }
+  function translate(source,...args) {
+    const value = entries.get(source)?.[languages.indexOf(locale)] ?? source;
+    if (!args.length) return value;
+    return value.replace(/\{(\d+)\}/g,(raw,index)=>args[index] ?? raw);
+  }
+  function message(source) {
+    if (!source || locale==='zh-CN' || typeof source!=='string') return source;
+    if (entries.has(source)) return translate(source);
+    for (const {source:key,pattern} of patterns) {
+      const match = pattern.exec(source);
+      if (match) return translate(key,...match.slice(1));
+    }
+    return source;
+  }
+  // Bind only authored strings, before the first render. No observer runs on
+  // measurement rows, device names, user files or raw instrument responses.
+  function bind(container) {
+    const start = bindings.length;
+    for (const el of [container,...container.querySelectorAll('*')]) {
+      if (el.matches('script,style,svg,option[lang]')) continue;
+      for (const attribute of ['aria-label','title','placeholder','alt']) {
+        const source = el.getAttribute(attribute);
+        if (entries.has(source)) bindings.push(()=>el.setAttribute(attribute,translate(source)));
+      }
+      for (const node of el.childNodes) {
+        if (node.nodeType !== Node.TEXT_NODE) continue;
+        const original = node.data, source = original.trim();
+        if (entries.has(source)) bindings.push(()=>{node.data=original.replace(source,()=>translate(source))});
+      }
+    }
+    for (let i=start;i<bindings.length;i++) bindings[i]();
+  }
+
+  const colors = {};
+  function refreshPalette() {
+    const style = getComputedStyle(root);
+    for (const token of ['muted','red','gold','card','fg','bg','line','mint','grid'])
+      colors[token] = style.getPropertyValue('--'+token).trim();
+    colors.trace = colors.mint;
+    document.querySelector('meta[name=theme-color]').content=colors.bg;
+  }
+  function mount() {
+    const dialog=document.getElementById('preferencesDialog');
+    const language=document.getElementById('language');
+    const choices=dialog.querySelectorAll('input[name=theme]');
+    const button=document.getElementById('preferences');
+    const storageWarning=document.getElementById('storageWarning');
+    language.value=locale;
+    for(const choice of choices) choice.checked=choice.value===theme;
+    const title=document.title;
+    function label() {
+      document.getElementById('localeCode').textContent=locale==='zh-CN'?'中文':locale.toUpperCase();
+      document.title=title.replace('浏览器直连',translate('浏览器直连'));
+    }
+    function apply(persist=true) {
+      setRoot();
+      refreshPalette();
+      for(const update of bindings) update();
+      label();
+      if (persist) {
+        try {
+          localStorage.setItem(key,JSON.stringify({locale,theme}));
+          storageWarning.hidden=true;
+        } catch { storageWarning.hidden=false; }
+      }
+      window.dispatchEvent(new CustomEvent('dm40-settings',{detail:{locale,theme}}));
+    }
+    function open() { dialog.showModal(); language.focus(); }
+    button.onclick=open;
+    const pair=document.getElementById('pairPreferences');
+    if(pair) pair.onclick=open;
+    document.getElementById('preferencesClose').onclick=()=>dialog.close();
+    dialog.addEventListener('click',e=>{
+      if (e.target!==dialog) return;
+      const box=dialog.getBoundingClientRect();
+      if(e.clientX<box.left||e.clientX>box.right||e.clientY<box.top||e.clientY>box.bottom)dialog.close();
+    });
+    language.onchange=()=>{locale=language.value;apply()};
+    for(const choice of choices) choice.onchange=()=>{theme=choice.value;apply()};
+    systemLight.addEventListener('change',()=>{if(theme==='system')apply(false)});
+    refreshPalette();
+    bind(document.body);
+    label();
+  }
+  return {add,bind,mount,translate,message,colors,get locale(){return locale},get theme(){return theme}};
+})();
+function tr(source,...args) { return DM40I18n.translate(source,...args); }
+
+</script>
+<style>:root{--mono:Consolas,"Courier New",monospace}
 *{box-sizing:border-box;letter-spacing:0}
 [hidden]{display:none!important}
 body{margin:0;font:14px/1.5 "Segoe UI","Microsoft YaHei",sans-serif;color:var(--fg);background:var(--bg)}
 .wrap{width:min(95%,1480px);margin:auto}
-header{background:#151719;border-bottom:1px solid var(--line)}
+header{background:var(--header-bg);border-bottom:1px solid var(--line)}
 .head,.brand,.row,.title,.bar,.tools,button,nav,footer,h2,.badge,.playback,.digits{display:flex;align-items:center;gap:9px}
-.head{min-height:70px;gap:50px}.brand{font:bold 22px Arial;gap:7px}.brand span{font-size:18px;font-weight:400;color:#c0c6c8}.brand b{background:var(--gold);color:#171919;display:grid;place-items:center;border-radius:7px;width:34px;height:34px;margin-right:4px}
+.head{min-height:70px;gap:50px}.brand{font:bold 22px Arial;gap:7px}.brand span{font-size:18px;font-weight:400;color:var(--fg-subtle)}.brand b{background:var(--gold);color:var(--on-accent);display:grid;place-items:center;border-radius:7px;width:34px;height:34px;margin-right:4px}
 svg{width:17px;height:17px;flex-shrink:0;stroke-width:1.8}.brand svg{width:26px;height:26px;stroke-width:2.7}
 button,input,select{font:inherit;color:inherit;min-width:0}
-button,select{cursor:pointer;border:1px solid var(--line);background:#212528;color:#dfe3e6;border-radius:6px;justify-content:center;min-height:36px;padding:6px 12px;white-space:nowrap}
-select{padding:5px 8px;font-size:13px}button:hover:not(:disabled),select:hover{background:#303539}
+button,select{cursor:pointer;border:1px solid var(--line);background:var(--control);color:var(--fg-control);border-radius:6px;justify-content:center;min-height:36px;padding:6px 12px;white-space:nowrap}
+select{padding:5px 8px;font-size:13px}button:hover:not(:disabled),select:hover{background:var(--hover)}
 button:disabled{opacity:.45;cursor:default}
 :focus-visible{outline:2px solid var(--gold);outline-offset:2px}
 nav{align-self:stretch;gap:26px}nav button{border:none;border-radius:0;border-bottom:3px solid transparent;background:none;color:var(--muted);height:100%;padding:3px 3px 0}
 nav .on{color:var(--gold);border-color:var(--gold)}
 .tools{margin-left:auto}
-.accent,button.accent:hover:not(:disabled){background:var(--gold);border-color:var(--gold);color:#191a1b;font-weight:600}.accent:hover:not(:disabled){filter:brightness(1.08)}
+.accent,button.accent:hover:not(:disabled){background:var(--gold);border-color:var(--gold);color:var(--on-accent);font-weight:600}.accent:hover:not(:disabled){filter:brightness(1.08)}
 .bar,.title,footer{justify-content:space-between}.bar{padding:19px 0;flex-wrap:wrap}
-#signal{color:var(--gold);background:#342f1f;font-size:13px;padding:4px 10px;border-radius:5px}
-#signal.active{background:#16362f;color:var(--mint)}
+#signal{color:var(--gold);background:var(--gold-soft);font-size:13px;padding:4px 10px;border-radius:5px}
+#signal.active{background:var(--mint-soft);color:var(--mint)}
 .badge:before,footer span:first-child:before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor;display:inline-block}#src{color:var(--muted);font:14px var(--mono)}
 .grid{display:grid;grid-template-columns:minmax(320px,30fr) minmax(0,70fr);gap:16px}
 article,dialog{min-width:0;border:1px solid var(--line);border-radius:8px;background:var(--card);padding:20px 22px}
 h2{margin:0;font-size:16px;font-weight:600}h2 svg{color:var(--muted);width:19px;height:19px}
 small,.muted,footer,label,#battery,#liveinfo{font-size:13px;color:var(--muted)}
 .meter{display:flex;flex-direction:column}
-.display{margin:19px 0 20px;background:#0e1717;border:1px solid #2a3d38;border-radius:6px;padding:16px;min-height:171px;display:flex;flex-direction:column;justify-content:space-between}
-#mode{font-weight:500;font-size:15px}.chip{padding:2px 6px;font:13px var(--mono);color:var(--mint);background:#14342d;border-radius:4px}
-#range{margin-left:auto;color:#b7c9c5;font:14px var(--mono)}
+.display{margin:19px 0 20px;background:var(--meter-bg);border:1px solid var(--meter-line);border-radius:6px;padding:16px;min-height:171px;display:flex;flex-direction:column;justify-content:space-between}
+#mode{font-weight:500;font-size:15px}.chip{padding:2px 6px;font:13px var(--mono);color:var(--mint);background:var(--mint-soft);border-radius:4px}
+#range{margin-left:auto;color:var(--meter-detail);font:14px var(--mono)}
 .digits{color:var(--mint);justify-content:flex-end;line-height:1;min-width:0}
 .digits strong{font:600 64px/1.2 var(--mono);font-variant-numeric:tabular-nums}
 .digits b{font:25px var(--mono);align-self:flex-end;padding-bottom:13px}
-#secondary{justify-content:space-between;color:#97b3aa;font:13px var(--mono);min-height:16px}
+#secondary{justify-content:space-between;color:var(--meter-detail);font:13px var(--mono);min-height:16px}
 .stats{display:grid;grid-template-columns:1fr 1fr;margin-top:12px;gap:14px}
 .stats label{display:flex;align-items:center;gap:5px}
-.stats label svg{width:16px;color:var(--muted)}.stats>div:first-child svg{color:var(--red)}.stats>div:nth-child(2) svg{color:#76b3fa}
+.stats label svg{width:16px;color:var(--muted)}.stats>div:first-child svg{color:var(--red)}.stats>div:nth-child(2) svg{color:var(--cool)}
 .stats b{font:600 20px/1.6 var(--mono);overflow-wrap:anywhere}
 .stats em{font:14px var(--mono);color:var(--muted)}
 .wave{display:flex;flex-direction:column}.wave .title button,.title button{min-height:32px;padding:6px 8px}
 .wave #chart{margin:12px -4px;min-height:278px;flex:1}
 .wave.full{position:fixed;inset:0;z-index:4;border-radius:0}.wave.full #chart{min-height:0}
 .playback,#livebar{border-top:1px solid var(--line);padding-top:15px;gap:12px;font:14px var(--mono)}
-.round{background:var(--mint);color:#101816;width:35px;border:none;padding:0;border-radius:50%;flex:none}
-.round svg{fill:currentColor}.round:hover:not(:disabled){background:#8bf0ce}
+.round{background:var(--mint);color:var(--on-accent);width:35px;border:none;padding:0;border-radius:50%;flex:none}
+.round svg{fill:currentColor}.round:hover:not(:disabled){background:var(--mint-hover)}
 input{accent-color:var(--mint)}input[type=range]{flex:1;min-width:10px;cursor:pointer;margin:0}
-input[type=number],input:not([type]){background:#101315;border:1px solid #353a3e;border-radius:5px;padding:9px 10px;width:100%;font:16px var(--mono);margin-top:6px}
+input[type=number],input:not([type]){background:var(--field);border:1px solid var(--field-line);border-radius:5px;padding:9px 10px;width:100%;font:16px var(--mono);margin-top:6px}
 input[type=checkbox]{margin:0;cursor:pointer;width:16px;height:16px}
-input[role=switch]{appearance:none;width:36px;height:20px;border-radius:13px;background:#42474d;padding:3px}
+input[role=switch]{appearance:none;width:36px;height:20px;border-radius:13px;background:var(--switch);padding:3px}
 input[role=switch]:before{content:"";display:block;width:14px;height:14px;border-radius:100%;background:white}
-input[role=switch]:checked{background:var(--mint)}input[role=switch]:checked:before{transform:translateX(16px);background:#122}
+input[role=switch]:checked{background:var(--mint)}input[role=switch]:checked:before{transform:translateX(16px);background:var(--on-accent)}
 .log{grid-column:2;grid-row:2}.alarm{grid-column:1;grid-row:2}
 #bounds{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:18px 0}
 #alarmLog{max-height:112px;overflow:auto;margin-top:15px;border-top:1px solid var(--line);padding-top:12px;color:var(--muted);font-size:13px}
 #alarmLog div{padding:4px 0;color:var(--red)}
 .scroll{overflow:auto;max-height:221px;margin-top:12px}table{width:100%;border-collapse:collapse;text-align:left;font-size:13px;white-space:nowrap}
-th,td{padding:8px;border-bottom:1px solid #292d30;font-weight:400}th{position:sticky;top:0;background:#222629;color:var(--muted)}
+th,td{padding:8px;border-bottom:1px solid var(--line);font-weight:400}th{position:sticky;top:0;background:var(--control);color:var(--muted)}
 td:not(:nth-child(2)){font:14px var(--mono)}td:nth-child(3){color:var(--mint)}
 td:last-child{font:13px "Microsoft YaHei",sans-serif}
 .warn,#record.busy,#pairError,#notice{color:var(--red)!important}#notice{margin:0 0 15px}
@@ -69,10 +191,10 @@ dialog{width:min(92%,430px);color:inherit;padding:22px}dialog::backdrop{backgrou
 dialog .title{margin-bottom:18px}dialog .accent{width:100%;margin-top:16px}
 #link{text-align:center}#link img{display:block;margin:14px auto;max-width:75%;border-radius:5px}#link b{display:block;font:28px/1.8 var(--mono);color:var(--gold)}
 #btStatus{color:var(--muted)}#list button{width:100%;justify-content:space-between;margin-top:10px;white-space:normal;text-align:left;overflow-wrap:anywhere}
-#toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);padding:10px 16px;background:#f1f3f5;color:#121417;border-radius:5px;z-index:8;min-width:190px;text-align:center}
+#toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);padding:10px 16px;background:var(--fg);color:var(--bg);border-radius:5px;z-index:8;min-width:190px;text-align:center}
 #filter{margin:0;max-width:300px}#raw .row{margin:18px 0}#rawList{font:14px/1.8 var(--mono);max-height:55vh;overflow:auto;overflow-wrap:anywhere}
 #rawList div{border-bottom:1px solid var(--line);padding:6px 0}
-@media(max-width:1050px){.head{gap:22px}.grid{gap:12px}article{padding:16px}.brand span,.tools button:first-child span{display:none}}
+@media(max-width:1050px){.head{gap:22px}.grid{gap:12px}article{padding:16px}.brand span,#phone span{display:none}}
 @media(max-width:810px){.wrap{width:94%}.head{flex-wrap:wrap;gap:0;padding-top:12px}.brand{font-size:19px}.brand span{display:inline;font-size:14px}nav{order:3;width:100%;height:46px;gap:22px}nav button{height:46px}.bar{gap:12px;padding:14px 0}.bar .row{flex-wrap:wrap;gap:7px}.bar button,.tools button{padding:6px 9px;font-size:13px}
 .grid{display:flex;flex-direction:column}.meter{order:1}.wave{order:2}.alarm{order:3}.log{order:4}.display{min-height:134px;margin:12px 0;padding:12px}.stats{gap:8px;grid-template-columns:repeat(4,minmax(0,1fr))}.stats b{font-size:16px}.stats em{display:none}.wave #chart{min-height:230px}.playback{gap:7px;font-size:12px}.wave .title .row{gap:6px}h2{font-size:15px}#src{font-size:12px}.scroll{max-height:310px}td,th{padding:7px 5px}#livebar{font-size:12px}}
 @media(max-width:430px){.brand span{display:none}.stats b{font-size:14px}.stats label{font-size:12px}.stats label svg{width:12px}.wave .title h2 svg{display:none}.digits strong{font-size:54px}.playback select{padding:4px}.tools{gap:6px}.wave .title button{padding:5px}article{padding:13px}.bar button{padding:5px 7px}.stats b{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}}
@@ -82,7 +204,7 @@ dialog .title{margin-bottom:18px}dialog .accent{width:100%;margin-top:16px}
 #controlStatus{max-width:420px;overflow-wrap:anywhere}
 .controls button{font:600 14px var(--mono);min-width:58px}
 .controls select{min-width:128px}
-button.selected{color:var(--mint);background:#16362f;border-color:#33735e}
+button.selected{color:var(--mint);background:var(--mint-soft);border-color:var(--selected-line)}
 #scopePanel{padding-top:2px}
 #scopePanel .title{flex-wrap:wrap}
 #scopeName{font:14px var(--mono);overflow-wrap:anywhere}
@@ -122,7 +244,7 @@ button.selected{color:var(--mint);background:#16362f;border-color:#33735e}
 #openTab .od-generator{grid-column:2;grid-row:2}
 #openTab .od-scpi{grid-column:1;grid-row:2}
 #od-meter,#od-power,#od-reply{white-space:pre-wrap;border:1px solid var(--line);border-radius:6px;padding:14px;background:var(--bg);font:15px/1.6 var(--mono);flex:1}
-#od-meter,#od-power{display:flex;align-items:center;justify-content:flex-end;text-align:right;color:var(--mint);background:#0e1717;border-color:#2a3d38;min-height:80px;font-size:20px}
+#od-meter,#od-power{display:flex;align-items:center;justify-content:flex-end;text-align:right;color:var(--mint);background:var(--meter-bg);border-color:var(--meter-line);min-height:80px;font-size:20px}
 #od-power{font-size:16px;color:var(--fg);background:var(--bg);border-color:var(--line)}
 #od-plot{display:grid;place-items:center;color:var(--muted);min-height:245px;flex:1;min-width:0;overflow:hidden}
 #od-query input{flex:1;margin:0}
@@ -160,18 +282,164 @@ button.selected{color:var(--mint);background:#16362f;border-color:#33735e}
 @media(max-width:540px){nav button svg{display:none}nav button{padding-inline:1px}}
 @media(max-width:350px){nav button{font-size:12px}.brand small{display:none}}
 
+/* The same palette variables drive the interface, canvas plots and previews. */
+[data-theme="dark"] {
+  color-scheme:dark;
+  --bg:#101214;--header-bg:#151719;--card:#191c1f;--field:#101315;
+  --fg:#f1f3f5;--fg-control:#dfe3e6;--fg-subtle:#c0c6c8;--muted:#a2aab0;
+  --line:#303437;--grid:#31373a;--field-line:#515961;--control:#212528;--hover:#303539;--switch:#69737c;
+  --mint:#51e3bb;--mint-hover:#8bf0ce;--mint-soft:#16362f;--selected-line:#33735e;
+  --gold:#ffd14a;--gold-soft:#342f1f;--red:#ff826c;--cool:#76b3fa;--on-accent:#171919;
+  --meter-bg:#0e1717;--meter-line:#2a3d38;--meter-detail:#aac4bc;
+}
+[data-theme="light"] {
+  color-scheme:light;
+  --bg:#eff3f7;--header-bg:#fff;--card:#fff;--field:#fff;
+  --fg:#152638;--fg-control:#21344a;--fg-subtle:#46596d;--muted:#506277;
+  --line:#cfdae5;--grid:#d7e1ea;--field-line:#93a6b7;--control:#f3f6f9;--hover:#e4ecf3;--switch:#65778a;
+  --mint:#006c58;--mint-hover:#005646;--mint-soft:#dcf5ec;--selected-line:#23917d;
+  --gold:#945000;--gold-soft:#fff0d5;--red:#b42633;--cool:#175fbd;--on-accent:#fff;
+  --meter-bg:#f1faf6;--meter-line:#b5dbce;--meter-detail:#365e55;
+}
+[data-theme="ocean"] {
+  color-scheme:dark;
+  --bg:#071524;--header-bg:#0b1d31;--card:#10273e;--field:#081a2b;
+  --fg:#edf6ff;--fg-control:#d8ecff;--fg-subtle:#bdd7ee;--muted:#a6bfd9;
+  --line:#294760;--grid:#294760;--field-line:#486781;--control:#193653;--hover:#244866;--switch:#647f99;
+  --mint:#54dceb;--mint-hover:#8ce9ff;--mint-soft:#113c4c;--selected-line:#268bab;
+  --gold:#91baff;--gold-soft:#1b365d;--red:#ff9389;--cool:#b1a6ff;--on-accent:#071727;
+  --meter-bg:#071e31;--meter-line:#24506a;--meter-detail:#a9d3e5;
+}
+[data-theme="contrast"] {
+  color-scheme:dark;
+  --bg:#000;--header-bg:#000;--card:#080808;--field:#000;
+  --fg:#fff;--fg-control:#fff;--fg-subtle:#fff;--muted:#eee;
+  --line:#a5a5a5;--grid:#666;--field-line:#fff;--control:#151515;--hover:#363636;--switch:#757575;
+  --mint:#00ffff;--mint-hover:#baffff;--mint-soft:#003436;--selected-line:#00ffff;
+  --gold:#ffed00;--gold-soft:#373000;--red:#ff9292;--cool:#b9cfff;--on-accent:#000;
+  --meter-bg:#000;--meter-line:#fff;--meter-detail:#fff;
+}
+:root[data-theme="contrast"] :disabled {opacity:.72}
+#preferences {gap:7px;padding:6px 10px}
+#preferences b {font-size:12px;font-weight:600;line-height:18px}
+#preferences svg:last-child {color:var(--mint);width:22px;border-left:1px solid var(--field-line);padding-left:6px}
+#preferencesDialog {width:min(92%,408px);padding:22px;max-height:92dvh;overflow:auto;border-radius:14px;box-shadow:0 20px 80px #0004}
+#preferencesDialog .title {margin-bottom:22px}
+#preferencesHeading {font-size:18px}
+#preferencesHeading svg {color:var(--mint)}
+#preferencesClose {width:34px;height:34px;padding:0}
+.languageRow {display:flex;align-items:center;justify-content:space-between;gap:12px}
+.languageRow,.themes legend {font-size:14px;color:var(--fg);font-weight:600}
+#language {width:48%;min-height:40px;font-size:14px;font-weight:400}
+.themes {margin:22px 0 0;padding:0;border:none;min-width:0}
+.themes legend {padding:0;margin-bottom:10px}
+.themeGrid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.themeGrid label {display:flex;flex-wrap:wrap;gap:7px;align-items:center;position:relative;cursor:pointer;
+  background:var(--control);border:1px solid var(--line);padding:7px 8px 9px;border-radius:8px;color:var(--fg);font-size:14px}
+.themeGrid label:hover {background:var(--hover)}
+.themeGrid label:has(:checked) {border-color:var(--mint);box-shadow:inset 0 0 0 1px var(--mint);background:var(--mint-soft)}
+.themeGrid label:focus-within {outline:2px solid var(--gold);outline-offset:2px}
+.themeGrid input {order:1;flex:none;width:15px;height:15px;margin:0 0 0 3px;outline:none}
+.themeGrid label span:last-child {order:2;flex:1;overflow-wrap:anywhere}
+.themeGrid label:last-child {grid-column:1/-1;min-height:44px;padding-block:9px}
+.themeGrid label:last-child svg {order:3;margin-right:4px;color:var(--muted)}
+.themeSample {display:block;background:var(--bg);border:1px solid var(--line);border-radius:5px;overflow:hidden;
+  width:100%;padding:5px;background-image:linear-gradient(var(--grid) 1px,transparent 1px),linear-gradient(90deg,var(--grid) 1px,transparent 1px);background-size:19px 13px}
+.themeSample svg {display:block;width:100%;height:42px;fill:none;stroke:var(--mint);stroke-width:2}
+.themeSample path {vector-effect:non-scaling-stroke}
+#storageWarning {display:block;margin-top:12px;color:var(--red)}
+#toast {width:max-content;max-width:min(94vw,600px);overflow-wrap:anywhere}
+#notice,#src,#liveinfo,#btStatus,dialog p {overflow-wrap:anywhere}
+#secondary,.display>.row,.meter .title,.wave .title,.alarm .title,.log .title,footer {flex-wrap:wrap}
+.head .tools {min-width:0}
+.head nav {gap:clamp(10px,1.4vw,26px)}
+.head {gap:clamp(16px,2vw,38px)}
+.head .brand {flex-shrink:0}
+#connect span {overflow:hidden;text-overflow:ellipsis;max-width:165px}
+#raw .row {flex-wrap:wrap}
+#filter {flex:1;min-width:90px}
+#bounds label {min-width:0}
+#bounds input {display:block}
+#od-query input {min-width:90px}
+#openTab .od-fields label {overflow-wrap:anywhere}
+#openTab button {white-space:normal;max-width:100%;overflow-wrap:anywhere}
+#openTab .od-fields select {text-overflow:ellipsis}
+#od-device,#od-error,.display>.row:not(.digits) {overflow-wrap:anywhere}
+@media (max-width:1320px) {
+  .head .brand span,#phone span {display:none}
+  .head nav {gap:12px}
+  .head {gap:15px}
+  .tools button {padding:6px 9px}
+}
+@media (max-width:1140px) {
+  .head {flex-wrap:wrap;gap:0;padding-top:12px}
+  .head nav {order:3;width:100%;height:46px;justify-content:space-between}
+  .head nav button {height:46px}
+}
+@media (max-width:950px) {
+  .stats {gap:10px}
+  .bar .row {flex-wrap:wrap}
+  .controls {gap:6px}
+}
+@media (max-width:810px) {
+  .bar .row {max-width:100%}
+  .stats {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .wave .title {gap:8px}
+  .controls button {padding-inline:8px}
+  #openTab .od-links {flex-wrap:wrap}
+  #od-resource {flex-basis:100%}
+}
+@media (max-width:630px) {
+  .head nav {gap:4px}
+  .head nav button {font-size:13px;gap:4px;padding-inline:1px}
+  .head nav svg {display:none}
+  .brand small {display:none}
+  #preferences {padding-inline:8px}
+  #instrument .controls {display:grid;width:100%;grid-template-columns:minmax(0,1fr) auto auto auto auto;gap:5px}
+  .controls select,.controls button {min-width:0;max-width:100%;font-size:12px;padding:5px 6px}
+  .controls select {width:100%;text-overflow:ellipsis}
+  .tools #connect span {max-width:110px}
+}
+@media (max-width:480px) {
+  .head .brand {font-size:17px;gap:4px}
+  .head .brand b {width:30px;height:30px}
+  .head .tools {gap:5px}
+  .head nav button {font-size:12px}
+  .head .tools #connect span {display:none}
+  #preferences {gap:5px}
+  .bar .row {gap:6px}
+  #instrument .controls {grid-template-columns:repeat(3,minmax(0,1fr))}
+  #instrument .controls select {grid-column:span 2}
+  #instrument .controls :is(button,select) {font-size:13px;min-height:36px}
+  .wave .title .row {flex-wrap:wrap}
+  .wave .title .row select {max-width:142px}
+  .title {gap:8px}
+  #preferencesDialog {padding:16px}
+  .themeGrid label {font-size:13px}
+  #scopePanel .title .row {flex-wrap:wrap}
+}
+@media (max-width:370px) {
+  #preferences svg:last-child {display:none}
+  .head nav button {font-size:11px}
+  .tools button {padding:6px 7px}
+  .languageRow {gap:6px}
+  .languageRow .row svg {display:none}
+  #meterBar button {white-space:normal}
+  .themeGrid label {font-size:12px}
+}
+
 .tools #connect span{display:inline;max-width:115px;text-overflow:ellipsis;overflow:hidden}
 #notice{overflow-wrap:anywhere;font-size:14px}
 #src{overflow-wrap:anywhere}
 #secondary{flex-wrap:wrap}
-.brand small{font-size:11px;font-weight:600;color:var(--mint);border:1px solid #305048;border-radius:4px;padding:3px 6px}
+.brand small{font-size:11px;font-weight:600;color:var(--mint);border:1px solid var(--line);border-radius:4px;padding:3px 6px}
 @media(max-width:500px){.bar{flex-direction:column;align-items:flex-start}.stats{grid-template-columns:repeat(2,minmax(0,1fr))}.stats b{font-size:16px}.stats em{display:inline}.brand span{display:none}.tools #connect span{max-width:90px}}
 </style></head>
 <body>
 <header><div class="head wrap">
 <div class="brand"><b><i data-lucide="activity"></i></b>DM40 <span>Meter Studio</span><small>浏览器直连</small></div>
 <nav><button class="on" id="monitor"><i data-lucide="chart-spline"></i>测量监控</button><button id="scopeTab"><i data-lucide="activity"></i>示波分析</button><button id="packets"><i data-lucide="square-terminal"></i>原始报文</button><button id="openProtocol"><i data-lucide="cable"></i>OpenDM40</button></nav>
-<div class="tools"><button id="connect" class="accent"><i data-lucide="bluetooth"></i><span>连接仪表</span></button></div>
+<div class="tools"><button id="preferences" aria-haspopup="dialog" aria-controls="preferencesDialog" title="语言与主题" aria-label="语言与主题"><i data-lucide="languages"></i><b id="localeCode">中文</b><i data-lucide="palette"></i></button><button id="connect" class="accent"><i data-lucide="bluetooth"></i><span>连接仪表</span></button></div>
 </div></header>
 <main class="wrap">
 <section id="openTab" aria-label="OpenDM40 SCPI" hidden></section>
@@ -258,6 +526,24 @@ button.selected{color:var(--mint);background:#16362f;border-color:#33735e}
 <footer><span id="sync">本地处理</span><span id="clock"></span></footer>
 </main>
 
+<dialog id="preferencesDialog" aria-labelledby="preferencesHeading">
+<div class="title"><h2 id="preferencesHeading"><i data-lucide="sliders-horizontal"></i>语言与主题</h2>
+<button id="preferencesClose" aria-label="关闭" title="关闭"><i data-lucide="x"></i></button></div>
+<label class="languageRow" for="language"><span class="row"><i data-lucide="languages"></i>界面语言</span>
+<select id="language">
+<option value="zh-CN" lang="zh-CN">简体中文</option><option value="en" lang="en">English</option>
+<option value="ru" lang="ru">Русский</option><option value="ja" lang="ja">日本語</option><option value="de" lang="de">Deutsch</option>
+</select></label>
+<fieldset class="themes"><legend>界面主题</legend>
+<div class="themeGrid">
+<label><input type="radio" name="theme" value="dark"><span class="themeSample" data-theme="dark" aria-hidden="true"><svg viewBox="0 0 150 42" preserveAspectRatio="none"><path d="M0 28H20L32 19L44 29L60 29L73 7L86 36L96 18L114 24H150"/></svg></span><span>深色</span></label>
+<label><input type="radio" name="theme" value="light"><span class="themeSample" data-theme="light" aria-hidden="true"><svg viewBox="0 0 150 42" preserveAspectRatio="none"><path d="M0 28H20L32 19L44 29L60 29L73 7L86 36L96 18L114 24H150"/></svg></span><span>浅色</span></label>
+<label><input type="radio" name="theme" value="ocean"><span class="themeSample" data-theme="ocean" aria-hidden="true"><svg viewBox="0 0 150 42" preserveAspectRatio="none"><path d="M0 28H20L32 19L44 29L60 29L73 7L86 36L96 18L114 24H150"/></svg></span><span>深海蓝</span></label>
+<label><input type="radio" name="theme" value="contrast"><span class="themeSample" data-theme="contrast" aria-hidden="true"><svg viewBox="0 0 150 42" preserveAspectRatio="none"><path d="M0 28H20L32 19L44 29L60 29L73 7L86 36L96 18L114 24H150"/></svg></span><span>高对比度</span></label>
+<label><input type="radio" name="theme" value="system"><i data-lucide="monitor"></i><span>跟随系统</span></label>
+</div></fieldset>
+<small id="storageWarning" role="status" hidden>浏览器未允许保存设置，本次选择仅在当前页面有效。</small>
+</dialog>
 <div id="toast" role="alert" hidden></div>
 <script>
 /*
@@ -580,6 +866,661 @@ var Fr={},Gr={};var Wr,Hr=function(){function t(t,e,n){var i=this;this._sleepAft
 </script>
 <script>
 const DEMO = "Timestamp,Value,Unit,Mode,Range,Aux1,Aux2,Alarm\n2026-01-01 12:00:00.000,3.3030,V,VDC,AUTO,,,\n2026-01-01 12:00:00.200,3.3008,V,VDC,AUTO,,,\n2026-01-01 12:00:00.400,3.3046,V,VDC,AUTO,,,\n2026-01-01 12:00:00.600,3.3103,V,VDC,AUTO,,,\n2026-01-01 12:00:00.800,3.3091,V,VDC,AUTO,,,\n2026-01-01 12:00:01.000,3.3096,V,VDC,AUTO,,,\n2026-01-01 12:00:01.200,3.3135,V,VDC,AUTO,,,\n2026-01-01 12:00:01.400,3.3126,V,VDC,AUTO,,,\n2026-01-01 12:00:01.600,3.3090,V,VDC,AUTO,,,\n2026-01-01 12:00:01.800,3.3110,V,VDC,AUTO,,,\n2026-01-01 12:00:02.000,3.3101,V,VDC,AUTO,,,\n2026-01-01 12:00:02.200,3.3028,V,VDC,AUTO,,,\n2026-01-01 12:00:02.400,3.3036,V,VDC,AUTO,,,\n2026-01-01 12:00:02.600,3.3032,V,VDC,AUTO,,,\n2026-01-01 12:00:02.800,3.2940,V,VDC,AUTO,,,\n2026-01-01 12:00:03.000,3.2948,V,VDC,AUTO,,,\n2026-01-01 12:00:03.200,3.2957,V,VDC,AUTO,,,\n2026-01-01 12:00:03.400,3.2869,V,VDC,AUTO,,,\n2026-01-01 12:00:03.600,3.2888,V,VDC,AUTO,,,\n2026-01-01 12:00:03.800,3.2916,V,VDC,AUTO,,,\n2026-01-01 12:00:04.000,3.2851,V,VDC,AUTO,,,\n2026-01-01 12:00:04.200,3.2882,V,VDC,AUTO,,,\n2026-01-01 12:00:04.400,3.2929,V,VDC,AUTO,,,\n2026-01-01 12:00:04.600,3.2896,V,VDC,AUTO,,,\n2026-01-01 12:00:04.800,3.2931,V,VDC,AUTO,,,\n2026-01-01 12:00:05.000,3.2990,V,VDC,AUTO,,,\n2026-01-01 12:00:05.200,3.2987,V,VDC,AUTO,,,\n2026-01-01 12:00:05.400,3.3008,V,VDC,AUTO,,,\n2026-01-01 12:00:05.600,3.3067,V,VDC,AUTO,,,\n2026-01-01 12:00:05.800,3.3081,V,VDC,AUTO,,,\n2026-01-01 12:00:06.000,3.3072,V,VDC,AUTO,,,\n2026-01-01 12:00:06.200,3.3120,V,VDC,AUTO,,,\n2026-01-01 12:00:06.400,3.3137,V,VDC,AUTO,,,\n2026-01-01 12:00:06.600,3.3090,V,VDC,AUTO,,,\n2026-01-01 12:00:06.800,3.3120,V,VDC,AUTO,,,\n2026-01-01 12:00:07.000,3.3131,V,VDC,AUTO,,,\n2026-01-01 12:00:07.200,3.3051,V,VDC,AUTO,,,\n2026-01-01 12:00:07.400,3.3064,V,VDC,AUTO,,,\n2026-01-01 12:00:07.600,3.3070,V,VDC,AUTO,,,\n2026-01-01 12:00:07.800,3.2973,V,VDC,AUTO,,,\n2026-01-01 12:00:08.000,3.2978,V,VDC,AUTO,,,\n2026-01-01 12:00:08.200,3.2986,V,VDC,AUTO,,,\n2026-01-01 12:00:08.400,3.2897,V,VDC,AUTO,,,\n2026-01-01 12:00:08.600,3.2902,V,VDC,AUTO,,,\n2026-01-01 12:00:08.800,3.2922,V,VDC,AUTO,,,\n2026-01-01 12:00:09.000,3.2861,V,VDC,AUTO,,,\n2026-01-01 12:00:09.200,3.2871,V,VDC,AUTO,,,\n2026-01-01 12:00:09.400,3.2909,V,VDC,AUTO,,,\n2026-01-01 12:00:09.600,3.2887,V,VDC,AUTO,,,\n2026-01-01 12:00:09.800,3.2898,V,VDC,AUTO,,,\n2026-01-01 12:00:10.000,3.2953,V,VDC,AUTO,,,\n2026-01-01 12:00:10.200,3.2967,V,VDC,AUTO,,,\n2026-01-01 12:00:10.400,3.2967,V,VDC,AUTO,,,\n2026-01-01 12:00:10.600,3.3029,V,VDC,AUTO,,,\n2026-01-01 12:00:10.800,3.3064,V,VDC,AUTO,,,\n2026-01-01 12:00:11.000,3.3042,V,VDC,AUTO,,,\n2026-01-01 12:00:11.200,3.3098,V,VDC,AUTO,,,\n2026-01-01 12:00:11.400,3.3136,V,VDC,AUTO,,,\n2026-01-01 12:00:11.600,3.3083,V,VDC,AUTO,,,\n2026-01-01 12:00:11.800,3.3122,V,VDC,AUTO,,,\n2026-01-01 12:00:12.000,3.3150,V,VDC,AUTO,,,\n2026-01-01 12:00:12.200,3.3070,V,VDC,AUTO,,,\n2026-01-01 12:00:12.400,3.3087,V,VDC,AUTO,,,\n2026-01-01 12:00:12.600,3.3101,V,VDC,AUTO,,,\n";
+</script>
+<script>
+'use strict';
+// Simplified Chinese source → English, Russian, Japanese, German.
+DM40I18n.add({
+  "浏览器直连": ["Direct","Напрямую","直接接続","Direkt"],
+  "测量监控": ["Monitor","Монитор","測定","Messung"],
+  "示波分析": ["Scope","Осциллограф","波形解析","Oszilloskop"],
+  "原始报文": ["Packets","Пакеты","受信データ","Pakete"],
+  "语言与主题": ["Language & theme","Язык и тема","言語とテーマ","Sprache & Design"],
+  "界面语言": ["Language","Язык","言語","Sprache"],
+  "界面主题": ["Theme","Тема","テーマ","Design"],
+  "深色": ["Dark","Тёмная","ダーク","Dunkel"],
+  "浅色": ["Light","Светлая","ライト","Hell"],
+  "深海蓝": ["Deep ocean","Глубокий синий","深海ブルー","Tiefseeblau"],
+  "高对比度": ["High contrast","Высокий контраст","高コントラスト","Hoher Kontrast"],
+  "跟随系统": ["Match system","Как в системе","システムに合わせる","Systemeinstellung"],
+  "浏览器未允许保存设置，本次选择仅在当前页面有效。": ["The browser blocked storage. Settings will last until you reload.","Браузер запретил сохранение. Настройки действуют до перезагрузки страницы.","ブラウザーが保存を許可していないため、再読み込みすると設定がリセットされます。","Der Browser blockiert das Speichern. Die Einstellungen gelten bis zum Neuladen."],
+  "关闭": ["Close","Закрыть","閉じる","Schließen"],
+  "连接仪表": ["Connect","Подключить","接続","Verbinden"],
+  "连接设备": ["Connect","Подключить","接続","Verbinden"],
+  "示例回放": ["Demo playback","Демонстрация","サンプル再生","Demowiedergabe"],
+  "打开 CSV": ["Open CSV","Открыть CSV","CSV を開く","CSV öffnen"],
+  "导出 CSV": ["Export CSV","Экспорт CSV","CSV 書き出し","CSV exportieren"],
+  "录制": ["Record","Запись","記録","Aufzeichnen"],
+  "下载最近一次录制": ["Download last recording","Скачать последнюю запись","前回の記録をダウンロード","Letzte Aufzeichnung herunterladen"],
+  "仪表控制": ["Meter controls","Управление прибором","計器の操作","Gerätesteuerung"],
+  "目标档位": ["Target mode","Новый режим","切替先","Zielmodus"],
+  "选择档位": ["Select mode","Выберите режим","モードを選択","Modus wählen"],
+  "直流电压": ["DC voltage","Пост. напряжение","直流電圧","Gleichspannung"],
+  "交流电压": ["AC voltage","Перем. напряжение","交流電圧","Wechselspannung"],
+  "交直流电压": ["AC + DC voltage","Напряжение AC + DC","交流＋直流電圧","AC- und DC-Spannung"],
+  "直流电流": ["DC current","Постоянный ток","直流電流","Gleichstrom"],
+  "交流电流": ["AC current","Переменный ток","交流電流","Wechselstrom"],
+  "交直流电流": ["AC + DC current","Ток AC + DC","交流＋直流電流","AC- und DC-Strom"],
+  "电阻": ["Resistance","Сопротивление","抵抗","Widerstand"],
+  "在线电阻": ["In-circuit resistance","Сопротивление в цепи","回路内抵抗","Widerstand in der Schaltung"],
+  "电容": ["Capacitance","Ёмкость","静電容量","Kapazität"],
+  "二极管": ["Diode","Диод","ダイオード","Diode"],
+  "通断": ["Continuity","Прозвонка","導通","Durchgang"],
+  "频率": ["Frequency","Частота","周波数","Frequenz"],
+  "温度": ["Temperature","Температура","温度","Temperatur"],
+  "切档": ["Switch","Сменить","切替","Wechseln"],
+  "读数保持": ["Hold reading","Удержание показания","表示値を保持","Messwert halten"],
+  "自动量程": ["Auto range","Автовыбор диапазона","オートレンジ","Automatische Bereichswahl"],
+  "切换相对值测量，状态以仪表为准": ["Toggle relative measurement. Check the meter for its status.","Включить или выключить относительные измерения. Проверьте состояние на приборе.","相対測定を切り替えます。状態は計器で確認してください。","Relativmessung umschalten. Status am Gerät prüfen."],
+  "示波 CSV": ["Scope CSV","CSV осциллограммы","波形 CSV","Oszilloskop-CSV"],
+  "列映射与单位": ["Column mapping and units","Назначение столбцов и единицы","列の割り当てと単位","Spaltenzuordnung und Einheiten"],
+  "列与单位": ["Columns & units","Столбцы и единицы","列と単位","Spalten & Einheiten"],
+  "载入模拟波形": ["Load simulated waveform","Загрузить тестовый сигнал","模擬波形を読み込む","Testsignal laden"],
+  "时间列": ["Time column","Столбец времени","時間列","Zeitspalte"],
+  "自动": ["Auto","Авто","自動","Automatisch"],
+  "按间隔": ["Use interval","По интервалу","間隔を指定","Intervall verwenden"],
+  "时间单位": ["Time unit","Единица времени","時間の単位","Zeiteinheit"],
+  "采样间隔 (μs)": ["Sample interval (μs)","Шаг выборки (мкс)","サンプル間隔 (μs)","Abtastintervall (μs)"],
+  "按间隔时填写": ["For fixed intervals","Для интервала","間隔を指定する場合","Bei festem Intervall"],
+  "电压列": ["Voltage column","Столбец напряжения","電圧列","Spannungsspalte"],
+  "电压单位": ["Voltage unit","Единица напряжения","電圧の単位","Spannungseinheit"],
+  "应用": ["Apply","Применить","適用","Anwenden"],
+  "时域": ["Time","Сигнал","時間波形","Zeit"],
+  "频谱": ["Spectrum","Спектр","スペクトル","Spektrum"],
+  "重置缩放": ["Reset zoom","Сбросить масштаб","ズームを戻す","Zoom zurücksetzen"],
+  "仪表读数": ["Meter reading","Показание прибора","測定値","Messwert"],
+  "等待测量": ["Waiting for data","Ожидание данных","測定待ち","Warte auf Daten"],
+  "测量统计": ["Statistics","Статистика","統計","Statistik"],
+  "清空当前实时数据": ["Clear live readings","Очистить текущие данные","現在の測定データをクリア","Live-Daten löschen"],
+  "清零": ["Reset","Сброс","クリア","Löschen"],
+  "测量波形": ["Waveform","График","測定波形","Signalverlauf"],
+  "波形窗口": ["Time window","Интервал графика","表示期間","Zeitfenster"],
+  "当前档位": ["Current mode","Текущий режим","現在のモード","Aktueller Modus"],
+  "全部缓存": ["All buffered data","Весь буфер","全データ","Gesamter Puffer"],
+  "30 秒": ["30 s","30 с","30 秒","30 s"],
+  "1 分钟": ["1 min","1 мин","1 分","1 min"],
+  "5 分钟": ["5 min","5 мин","5 分","5 min"],
+  "10 分钟": ["10 min","10 мин","10 分","10 min"],
+  "重置波形缩放": ["Reset waveform zoom","Сбросить масштаб графика","波形のズームを戻す","Signalzoom zurücksetzen"],
+  "展开波形": ["Expand waveform","Развернуть график","波形を拡大","Signal vergrößern"],
+  "收起波形": ["Collapse waveform","Свернуть график","波形を元に戻す","Signal verkleinern"],
+  "回放": ["Playback","Воспроизведение","再生","Wiedergabe"],
+  "回放进度": ["Playback position","Позиция воспроизведения","再生位置","Wiedergabeposition"],
+  "倍速": ["Playback speed","Скорость воспроизведения","再生速度","Geschwindigkeit"],
+  "暂停波形": ["Freeze trace","Остановить график","波形を停止","Kurve anhalten"],
+  "继续波形": ["Resume trace","Возобновить график","波形を再開","Kurve fortsetzen"],
+  "测量记录": ["Reading history","Журнал измерений","測定履歴","Messprotokoll"],
+  "时间": ["Time","Время","時刻","Zeit"],
+  "档位": ["Mode","Режим","モード","Modus"],
+  "读数": ["Reading","Значение","測定値","Messwert"],
+  "量程": ["Range","Диапазон","レンジ","Messbereich"],
+  "状态": ["Status","Состояние","状態","Status"],
+  "阈值报警": ["Threshold alerts","Пороговые сигналы","しきい値アラーム","Grenzwertalarm"],
+  "启用阈值报警": ["Enable threshold alerts","Включить пороговые сигналы","しきい値アラームを有効にする","Grenzwertalarm aktivieren"],
+  "下限": ["Low","Минимум","下限","Untergrenze"],
+  "未设置": ["Not set","Не задано","未設定","Nicht gesetzt"],
+  "上限": ["High","Максимум","上限","Obergrenze"],
+  "声音提醒": ["Sound","Звук","通知音","Signalton"],
+  "蓝牙接收报文": ["Bluetooth packets","Пакеты Bluetooth","Bluetooth 受信データ","Bluetooth-Pakete"],
+  "搜索 HEX": ["Search HEX","Поиск HEX","HEX 検索","HEX suchen"],
+  "暂停": ["Pause","Пауза","一時停止","Pause"],
+  "继续": ["Resume","Продолжить","再開","Fortsetzen"],
+  "播放": ["Play","Воспроизвести","再生","Abspielen"],
+  "本地处理": ["Local processing","Локальная обработка","ローカル処理","Lokale Verarbeitung"],
+  "手机配对": ["Pair phone","Сопряжение с телефоном","スマートフォンのペアリング","Smartphone koppeln"],
+  "手机访问": ["Phone access","Доступ с телефона","スマホ接続","Mobilzugriff"],
+  "连接中": ["Connecting","Подключение","接続中","Verbinde"],
+  "正在连接服务": ["Connecting to service","Подключение к службе","サービスに接続中","Verbindung zum Dienst wird hergestellt"],
+  "手机配对二维码": ["Phone pairing QR code","QR-код для сопряжения","ペアリング用 QR コード","QR-Code zum Koppeln"],
+  "同一可信局域网内扫码，或打开上方地址输入配对码。已配对设备共享控制权限。": ["On the same trusted network, scan the code or open the address and enter the pairing code. Paired devices share control.","В той же доверенной сети отсканируйте QR-код или откройте адрес и введите код сопряжения. Сопряжённые устройства могут управлять прибором.","同じ信頼できるネットワークで QR コードを読み取るか、上記のアドレスでペアリングコードを入力します。ペアリングした端末は操作権限を共有します。","Im selben vertrauenswürdigen Netzwerk den QR-Code scannen oder die Adresse öffnen und den Code eingeben. Gekoppelte Geräte teilen sich die Steuerung."],
+  "请输入电脑端「手机访问」显示的配对码": ["Enter the code shown under “Phone access” on the PC.","Введите код из раздела «Доступ с телефона» на компьютере.","パソコンの「スマホ接続」に表示されたコードを入力してください。","Den Code unter „Mobilzugriff“ am PC eingeben."],
+  "8 位配对码": ["8-digit code","8 цифр","8 桁のコード","8-stelliger Code"],
+  "配对": ["Pair","Сопряжение","ペアリング","Koppeln"],
+  "已连接": ["Connected","Подключено","接続済み","Verbunden"],
+  "请先在 OpenDM40 页断开连接。": ["Disconnect on the OpenDM40 tab first.","Сначала отключите прибор на вкладке OpenDM40.","先に OpenDM40 タブで切断してください。","Zuerst im Tab OpenDM40 die Verbindung trennen."],
+  "断开仪表并停止采集？本次数据仍可导出。": ["Disconnect and stop capture? You can still export this session.","Отключить прибор и остановить сбор данных? Данные сеанса можно будет экспортировать.","接続を切って測定を停止しますか？測定データは引き続き書き出せます。","Verbindung trennen und Erfassung stoppen? Die Messdaten können weiterhin exportiert werden."],
+  "CSV 文件不能大于 {0} MB": ["The CSV file must not exceed {0} MB.","Размер CSV не должен превышать {0} МБ.","CSV ファイルは {0} MB 以下にしてください。","Die CSV-Datei darf höchstens {0} MB groß sein."],
+  "清空本次实时缓存和统计？未导出的实时读数将丢失。": ["Clear live readings and statistics? Any readings you haven't exported will be lost.","Очистить данные и статистику? Неэкспортированные показания будут потеряны.","測定データと統計を消去しますか？書き出していない測定値は失われます。","Live-Daten und Statistik löschen? Nicht exportierte Messwerte gehen verloren."],
+  "缓存 {0} 帧 · 校验失败 {1}": ["Frames: {0} · Checksum errors: {1}","В буфере: {0} · Ошибок контрольной суммы: {1}","受信 {0} フレーム · チェックサムエラー {1} 件","Frames: {0} · Prüfsummenfehler: {1}"],
+  "没有匹配的帧": ["No matching packets","Нет совпадений","一致するフレームがありません","Keine passenden Pakete"],
+  "暂无蓝牙接收报文": ["No Bluetooth packets yet","Пакетов Bluetooth пока нет","Bluetooth データ未受信","Noch keine Bluetooth-Pakete"],
+  "过载": ["Overload","Перегрузка","過負荷","Überlast"],
+  "正常": ["Normal","Норма","正常","Normal"],
+  "超上限": ["Above limit","Выше предела","上限超過","Über Obergrenze"],
+  "低于下限": ["Below limit","Ниже предела","下限未満","Unter Untergrenze"],
+  "浏览器不支持提示音": ["Alert sound is unavailable in this browser.","Звуковые сигналы недоступны в этом браузере.","このブラウザーでは通知音を利用できません。","Dieser Browser unterstützt keinen Signalton."],
+  "请设置有效限值，下限应低于上限": ["Set a limit. The low limit must be lower than the high limit.","Укажите предел. Нижний предел должен быть меньше верхнего.","しきい値を入力してください。下限は上限より小さくしてください。","Grenzwert eingeben. Die Untergrenze muss unter der Obergrenze liegen."],
+  "已切换到{0}，阈值已复位": ["Switched to {0}. Limits reset.","Новый режим — {0}. Пороги сброшены.","{0} に変更しました。しきい値をリセットしました。","Auf {0} umgeschaltet. Grenzwerte zurückgesetzt."],
+  "断开仪表": ["Disconnect","Отключить","切断","Trennen"],
+  "取消连接": ["Cancel","Отменить","キャンセル","Abbrechen"],
+  "选择仪表": ["Choose meter","Выбор прибора","計器を選択","Gerät wählen"],
+  "断开 {0}": ["Disconnect {0}","Отключить {0}","{0} を切断","{0} trennen"],
+  "通过 Web Bluetooth 连接 DM40": ["Connect to DM40 via Web Bluetooth","Подключить DM40 через Web Bluetooth","Web Bluetooth で DM40 に接続","DM40 über Web Bluetooth verbinden"],
+  "实时采集": ["Live","Измерение","測定中","Live"],
+  "正在连接": ["Connecting","Подключение","接続中","Verbinde"],
+  "已断开": ["Disconnected","Отключено","切断済み","Getrennt"],
+  "CSV 回放": ["CSV playback","Просмотр CSV","CSV 再生","CSV-Wiedergabe"],
+  "已停止采集": ["Capture stopped","Сбор данных остановлен","測定停止","Erfassung beendet"],
+  "停止录制": ["Stop recording","Остановить запись","記録を停止","Aufzeichnung stoppen"],
+  "正在录制 · {0} 点": ["Recording · {0} pts","Запись · точек: {0}","記録中 · {0} 点","Aufzeichnung · {0} Pkt."],
+  "蓝牙采集 · {0} 点": ["Bluetooth · {0} pts","Bluetooth · точек: {0}","Bluetooth 測定 · {0} 点","Bluetooth · {0} Pkt."],
+  "保留最后读数": ["Last reading retained","Последнее показание сохранено","最後の測定値を保持","Letzter Messwert bleibt sichtbar"],
+  "等待读数": ["Waiting for reading","Ожидание показания","測定値待ち","Warte auf Messwert"],
+  "电量 {0}/5": ["Battery {0}/5","Заряд {0}/5","電池 {0}/5","Akku {0}/5"],
+  "充电中": ["Charging","Зарядка","充電中","Lädt"],
+  "{0} 个样本": ["Samples: {0}","Отсчётов: {0}","{0} サンプル","Messwerte: {0}"],
+  "最近 {0} 条": ["Last {0}","Последние: {0}","直近 {0} 件","Zuletzt: {0}"],
+  "未启用": ["Off","Выкл.","オフ","Aus"],
+  "已启用 · {0} 条": ["On · Alerts: {0}","Вкл. · Сигналов: {0}","オン · {0} 件","Ein · Alarme: {0}"],
+  "暂无报警事件": ["No alerts yet","Сигналов пока нет","アラームはありません","Noch keine Alarme"],
+  "纯网页版 · 本地处理": ["Standalone · Local processing","Автономный режим · Локальная обработка","ブラウザー版 · ローカル処理","Standalone · Lokale Verarbeitung"],
+  "服务未连接": ["Service not connected","Нет связи со службой","サービスに未接続","Dienst nicht verbunden"],
+  "操作失败": ["Operation failed","Ошибка операции","操作に失敗しました","Vorgang fehlgeschlagen"],
+  "尝试次数过多，请一分钟后重试。": ["Too many attempts. Try again in one minute.","Слишком много попыток. Повторите через минуту.","試行回数が多すぎます。1 分後に再試行してください。","Zu viele Versuche. In einer Minute erneut versuchen."],
+  "配对码不正确。": ["Incorrect pairing code.","Неверный код сопряжения.","ペアリングコードが違います。","Falscher Kopplungscode."],
+  "无法连接电脑。": ["Unable to connect to the PC.","Не удалось подключиться к компьютеру.","パソコンに接続できません。","Keine Verbindung zum PC möglich."],
+  "连接 DM40 工作站": ["Connect to DM40 workstation","Подключение к станции DM40","DM40 ワークステーションに接続","Mit DM40-Station verbinden"],
+  "服务在线": ["Service online","Служба в сети","サービス接続中","Dienst online"],
+  "连接中断，重试中": ["Disconnected. Retrying…","Связь прервана. Повторная попытка…","切断されました。再接続中…","Verbindung unterbrochen. Neuer Versuch…"],
+  "已停止更新，当前为断线前的记录。": ["Updates stopped. Showing data from before disconnection.","Обновление остановлено. Показаны данные до обрыва связи.","更新停止中。切断前の記録を表示しています。","Aktualisierung angehalten. Die Daten stammen aus der Zeit vor dem Verbindungsabbruch."],
+  "当前只监听本机，请通过局域网启动器重启。": ["Local access only. Restart with Start-DM40.cmd for LAN access.","Доступ только с этого ПК. Для работы по сети перезапустите через Start-DM40.cmd.","ローカル専用です。LAN 接続には Start-DM40.cmd で再起動してください。","Nur lokaler Zugriff. Für LAN-Zugriff mit Start-DM40.cmd neu starten."],
+  "获取配对信息失败": ["Could not load pairing details.","Не удалось получить данные сопряжения.","ペアリング情報を取得できません。","Kopplungsdaten konnten nicht geladen werden."],
+  "断开连接": ["Disconnect","Отключить","切断","Trennen"],
+  "停止扫描": ["Stop scan","Остановить поиск","スキャン停止","Suche beenden"],
+  "扫描设备": ["Scan for devices","Найти устройства","機器を検索","Geräte suchen"],
+  "正在扫描附近的 DM40…": ["Scanning for nearby DM40 meters…","Поиск приборов DM40 поблизости…","近くの DM40 を検索中…","Suche nach DM40 in der Nähe…"],
+  "正在连接 {0}": ["Connecting to {0}","Подключение к {0}","{0} に接続中","Verbinde mit {0}"],
+  "已连接 {0}": ["Connected to {0}","Подключено к {0}","{0} に接続済み","Verbunden mit {0}"],
+  "选择需要连接的设备": ["Choose a device to connect.","Выберите устройство для подключения.","接続する機器を選択してください。","Gerät zum Verbinden auswählen."],
+  "开启万用表蓝牙，然后扫描附近设备。": ["Enable Bluetooth on the meter, then scan for devices.","Включите Bluetooth на приборе и запустите поиск.","計器の Bluetooth を有効にしてから機器を検索してください。","Bluetooth am Messgerät einschalten und die Suche starten."],
+  "蓝牙设备": ["Bluetooth devices","Устройства Bluetooth","Bluetooth 機器","Bluetooth-Geräte"],
+  "断开仪表将停止所有客户端的采集，确认断开？": ["Disconnect the meter? This will stop capture for all clients.","Отключить прибор? Сбор данных остановится на всех клиентах.","計器を切断しますか？すべての端末で測定が停止します。","Messgerät trennen? Die Erfassung wird auf allen Geräten gestoppt."],
+  "未发现设备，请检查蓝牙和仪表后重新扫描。": ["No devices found. Check Bluetooth and the meter, then scan again.","Устройства не найдены. Проверьте Bluetooth и прибор, затем повторите поиск.","機器が見つかりません。Bluetooth と計器を確認し再検索してください。","Keine Geräte gefunden. Bluetooth und Messgerät prüfen und erneut suchen."],
+  "已载入 CSV": ["CSV loaded","CSV загружен","CSV を読み込みました","CSV geladen"],
+  "载入失败": ["Load failed","Ошибка загрузки","読み込み失敗","Laden fehlgeschlagen"],
+  "下载失败": ["Download failed","Ошибка скачивания","ダウンロード失敗","Download fehlgeschlagen"],
+  "清空本次实时缓存和统计？已录制的文件不受影响。": ["Clear live readings and statistics? Recorded files will remain intact.","Очистить данные и статистику? Записанные файлы сохранятся.","測定データと統計を消去しますか？記録済みのファイルは保持されます。","Live-Daten und Statistik löschen? Aufzeichnungen bleiben erhalten."],
+  "扫描中": ["Scanning","Поиск","検索中","Suche"]
+});
+
+</script>
+<script>
+'use strict';
+
+DM40I18n.add({
+  '服务离线':['Service offline','Сервер недоступен','サービスはオフラインです','Dienst offline'],
+  '等待仪表连接':['Waiting for meter','Ожидание подключения прибора','計器の接続待ち','Warte auf Messgerät'],
+  '正在提交…':['Sending…','Отправка…','送信中…','Senden…'],
+  '等待仪表回读…':['Waiting for meter response…','Ожидание ответа прибора…','計器の応答待ち…','Warte auf Rückmeldung…'],
+  '已连接 · {0}':['Connected · {0}','Подключено · {0}','接続済み · {0}','Verbunden · {0}'],
+  '仪表：{0}':['Meter: {0}','Прибор: {0}','計器：{0}','Messgerät: {0}'],
+  '切换到{0}？':['Switch to {0}?','Переключить на «{0}»?','{0}に切り替えますか？','Auf „{0}“ umschalten?'],
+  '请先将表笔与被测回路断开，确认表笔插孔和目标档位匹配。':[
+    'First disconnect the probes from the circuit. Make sure the test leads are plugged into the correct jacks for the selected mode.',
+    'Сначала отсоедините щупы от измеряемой цепи. Убедитесь, что провода подключены к гнёздам, соответствующим выбранному режиму.',
+    '先にテスト棒を測定対象の回路から離してください。テストリードが選択した測定モードに適した端子に接続されていることを確認してください。',
+    'Trennen Sie zuerst die Messspitzen vom Stromkreis. Prüfen Sie, ob die Messleitungen in den richtigen Buchsen für die gewählte Messart stecken.'
+  ],
+  '解除读数保持？':['Release the held reading?','Отключить фиксацию показания?','測定値のホールドを解除しますか？','Messwerthaltung aufheben?'],
+  '保持读数？':['Hold the reading?','Зафиксировать показание?','測定値をホールドしますか？','Messwert halten?'],
+  '关闭自动量程？':['Disable autoranging?','Отключить автовыбор диапазона?','オートレンジを解除しますか？','Automatische Bereichswahl ausschalten?'],
+  '开启自动量程？':['Enable autoranging?','Включить автовыбор диапазона?','オートレンジを有効にしますか？','Automatische Bereichswahl einschalten?'],
+  '切换 REL 相对测量？请在仪表上确认结果。':[
+    'Toggle relative measurement (REL)? Check the result on the meter.',
+    'Переключить режим относительных измерений (REL)? Проверьте результат на приборе.',
+    '相対測定（REL）を切り替えますか？計器の表示で結果を確認してください。',
+    'Relativmessung (REL) umschalten? Prüfen Sie das Ergebnis am Messgerät.'
+  ],
+
+  '示例':['Example','Пример','サンプル','Beispiel'],
+  '离线示例':['Offline demo','Демосигнал','オフラインデモ','Offline-Demo'],
+  '1 kHz · 合成信号':['1 kHz · Synthetic signal','1 kHz · Синтетический сигнал','1 kHz · 合成信号','1 kHz · Synthetisches Signal'],
+  '本地 CSV':['Local CSV','Локальный CSV','ローカル CSV','Lokale CSV'],
+  '第 {0} 列':['Column {0}','Столбец {0}','{0} 列目','Spalte {0}'],
+  '{0} 点':['{0} samples','{0} отсч.','{0} 点','{0} Messpunkte'],
+  '{0} 采样':['Sample rate {0}','Частота дискретизации {0}','サンプリング周波数 {0}','Abtastrate {0}'],
+  '非等间隔':['Uneven sampling','Неравномерная выборка','不等間隔サンプリング','Ungleichmäßige Abtastung'],
+  'FFT 前 {0} 点 · Δf {1} · Hann 窗 · 峰值谱':[
+    'FFT of first {0} samples · Δf {1} · Hann window · Peak amplitude spectrum',
+    'БПФ по первым {0} отсчётам · Δf {1} · Окно Ханна · Спектр пиковых амплитуд',
+    '先頭 {0} 点の FFT · Δf {1} · ハン窓 · ピーク振幅スペクトル',
+    'FFT der ersten {0} Messpunkte · Δf {1} · Hann-Fenster · Spitzenwertspektrum'
+  ],
+  '峰峰值':['Peak-to-peak','Размах','ピーク間電圧','Spitze-Spitze'],
+  '有效值':['RMS','СКЗ','実効値','Effektivwert'],
+  '平均值':['Mean','Среднее','平均値','Mittelwert'],
+  '最小值':['Minimum','Минимум','最小値','Minimum'],
+  '最大值':['Maximum','Максимум','最大値','Maximum'],
+  '频率估计':['Est. frequency','Оценка частоты','推定周波数','Geschätzte Frequenz'],
+  '周期估计':['Est. period','Оценка периода','推定周期','Geschätzte Periode'],
+
+  '请先选择示波器 CSV 文件。':[
+    'Select an oscilloscope CSV file first.','Сначала выберите CSV-файл осциллографа.',
+    '先にオシロスコープの CSV ファイルを選択してください。','Wählen Sie zuerst eine CSV-Datei des Oszilloskops aus.'
+  ],
+  '示波 CSV 文件不能超过 32 MiB。':[
+    'The oscilloscope CSV file cannot exceed 32 MiB.','Размер CSV-файла осциллографа не должен превышать 32 МиБ.',
+    'オシロスコープの CSV ファイルは 32 MiB 以下にしてください。','Die Oszilloskop-CSV darf höchstens 32 MiB groß sein.'
+  ],
+  '无法打开文件：{0}':['Could not open the file. {0}','Не удалось открыть файл. {0}','ファイルを開けませんでした。{0}','Die Datei konnte nicht geöffnet werden. {0}'],
+  '{0}：{1} 当前仍显示{2}。':[
+    '{0} — {1} Still showing {2}.','{0} — {1} На экране по-прежнему отображается «{2}».',
+    '{0}：{1} 引き続き「{2}」を表示しています。','{0} — {1} Weiterhin angezeigt wird „{2}“.'
+  ],
+  'CSV 第 {0} 行引号位置错误。':[
+    'Misplaced quotation mark on CSV line {0}.','Кавычка в неверной позиции в строке {0} CSV.',
+    'CSV の {0} 行目で引用符の位置が正しくありません。','Anführungszeichen an falscher Stelle in CSV-Zeile {0}.'
+  ],
+  'CSV 第 {0} 行引号后有多余字符。':[
+    'Unexpected characters after a closing quote on CSV line {0}.','Лишние символы после закрывающей кавычки в строке {0} CSV.',
+    'CSV の {0} 行目で閉じ引用符の後に余分な文字があります。','Unerwartete Zeichen nach dem schließenden Anführungszeichen in CSV-Zeile {0}.'
+  ],
+  'CSV 第 {0} 行引号未闭合。':[
+    'Missing closing quote on CSV line {0}.','Нет закрывающей кавычки в строке {0} CSV.',
+    'CSV の {0} 行目に閉じ引用符がありません。','Schließendes Anführungszeichen fehlt in CSV-Zeile {0}.'
+  ],
+  '时间列与电压列必须存在且不能相同。':[
+    'Select two different columns for time and voltage.','Выберите два разных столбца для времени и напряжения.',
+    '時刻と電圧には別々の列を指定してください。','Wählen Sie für Zeit und Spannung zwei verschiedene Spalten aus.'
+  ],
+  '未找到明确的时间列，请指定时间列或填写正数采样间隔（微秒）。':[
+    'Could not identify the time column. Select it or enter a positive sample interval in microseconds.',
+    'Не удалось определить столбец времени. Укажите его или введите положительный интервал дискретизации в микросекундах.',
+    '時刻列を特定できません。時刻列を指定するか、正のサンプリング間隔をマイクロ秒単位で入力してください。',
+    'Die Zeitspalte wurde nicht erkannt. Wählen Sie die Spalte aus oder geben Sie ein positives Abtastintervall in Mikrosekunden ein.'
+  ],
+  'CSV 文本或解析参数无效。':[
+    'Invalid CSV text or import settings.','Неверный текст CSV или параметры импорта.',
+    'CSV の内容または読み込み設定が無効です。','CSV-Text oder Importeinstellungen sind ungültig.'
+  ],
+  '列号应为从 0 开始的整数，时间列可设为 -1。':[
+    'Column indices must be integers starting at 0. The time column can also be -1.',
+    'Индексы столбцов должны быть целыми числами начиная с 0. Для столбца времени допустимо также значение -1.',
+    '列番号には 0 から始まる整数を指定してください。時刻列には -1 も指定できます。',
+    'Spaltenindizes müssen ganze Zahlen ab 0 sein. Für die Zeitspalte ist auch -1 zulässig.'
+  ],
+  '时间单位无效。':['Invalid time unit.','Недопустимая единица времени.','時間の単位が無効です。','Ungültige Zeiteinheit.'],
+  '电压单位无效。':['Invalid voltage unit.','Недопустимая единица напряжения.','電圧の単位が無効です。','Ungültige Spannungseinheit.'],
+  '采样点数不能超过 500000。':[
+    'No more than 500,000 samples are allowed.','Допускается не более 500 000 отсчётов.',
+    'サンプル数の上限は 500,000 点です。','Höchstens 500.000 Messpunkte sind zulässig.'
+  ],
+  'CSV 第 {0} 行时间或电压不是有效数字，请检查列号。':[
+    'Invalid time or voltage on CSV line {0}. Check the selected columns.',
+    'Неверное значение времени или напряжения в строке {0} CSV. Проверьте выбранные столбцы.',
+    'CSV の {0} 行目の時刻または電圧が数値ではありません。選択した列を確認してください。',
+    'Ungültiger Zeit- oder Spannungswert in CSV-Zeile {0}. Prüfen Sie die ausgewählten Spalten.'
+  ],
+  'CSV 第 {0} 行时间必须严格递增。':[
+    'The time on CSV line {0} must be greater than the previous time.',
+    'Время в строке {0} CSV должно быть больше предыдущего значения.',
+    'CSV の {0} 行目の時刻は直前の時刻より後にしてください。',
+    'Der Zeitwert in CSV-Zeile {0} muss größer sein als der vorherige.'
+  ],
+  '时间和电压点数必须一致，且为 2 至 500000 点。':[
+    'Time and voltage must each have the same number of samples, from 2 to 500,000.',
+    'Число отсчётов времени и напряжения должно совпадать и составлять от 2 до 500 000.',
+    '時刻と電圧のサンプル数を揃え、それぞれ 2～500,000 点にしてください。',
+    'Zeit und Spannung müssen gleich viele Messpunkte haben, jeweils zwischen 2 und 500.000.'
+  ],
+  '采样间隔无效。':['Invalid sample interval.','Недопустимый интервал дискретизации.','サンプリング間隔が無効です。','Ungültiges Abtastintervall.'],
+  '时间或电压包含非有限数值。':[
+    'Time or voltage contains a non-finite value.','Среди значений времени или напряжения есть неконечное число.',
+    '時刻または電圧に有限でない値が含まれています。','Zeit oder Spannung enthält einen nicht endlichen Wert.'
+  ],
+  '时间必须严格递增。':[
+    'Time values must be strictly increasing.','Значения времени должны строго возрастать.',
+    '時刻は単調増加とし、同じ時刻を繰り返さないでください。','Die Zeitwerte müssen streng monoton steigen.'
+  ],
+  '峰峰值超出数值范围。':[
+    'Peak-to-peak voltage is outside the numeric range.','Размах напряжения выходит за пределы числового диапазона.',
+    'ピーク間電圧が数値の範囲を超えています。','Die Spitze-Spitze-Spannung überschreitet den Zahlenbereich.'
+  ],
+  'FFT 需要均匀采样且采样间隔有效。':[
+    'FFT requires evenly spaced samples with a valid sample interval.',
+    'Для БПФ нужны равномерные отсчёты с допустимым интервалом дискретизации.',
+    'FFT には有効な一定の間隔でサンプリングされたデータが必要です。',
+    'Die FFT erfordert gleichmäßig abgetastete Werte mit einem gültigen Abtastintervall.'
+  ],
+  'FFT 至少需要 4 个采样点。':['FFT requires at least 4 samples.','Для БПФ нужно не менее 4 отсчётов.','FFT には 4 点以上のサンプルが必要です。','Die FFT benötigt mindestens 4 Messpunkte.'],
+  '频谱超出数值范围。':[
+    'The spectrum exceeds the numeric range.','Спектр выходит за пределы числового диапазона.',
+    'スペクトルが数値の範囲を超えています。','Das Spektrum überschreitet den Zahlenbereich.'
+  ]
+});
+
+</script>
+<script>
+'use strict';
+DM40I18n.add({
+  // Web Bluetooth and meter controls
+  '当前地址不是安全上下文。蓝牙直连需要 HTTPS 或本机安全环境，CSV 回放不受影响。': [
+    'This page is not in a secure context. Direct Bluetooth connections require HTTPS or a secure local context. CSV playback is still available.',
+    'Эта страница открыта в небезопасном контексте. Для прямого подключения по Bluetooth требуется HTTPS или защищённая локальная среда. Воспроизведение CSV доступно.',
+    'このページはセキュアコンテキストではありません。Bluetooth で直接接続するには HTTPS または安全なローカル環境が必要です。CSV は再生できます。',
+    'Diese Seite wird in einem unsicheren Kontext ausgeführt. Eine direkte Bluetooth-Verbindung erfordert HTTPS oder eine sichere lokale Umgebung. Die CSV-Wiedergabe ist weiterhin möglich.'
+  ],
+  '当前浏览器不支持蓝牙直连。请使用电脑 Chrome / Edge 或安卓 Chrome，CSV 回放仍可使用。': [
+    'This browser does not support direct Bluetooth connections. Use Chrome or Edge on a computer, or Chrome on Android. CSV playback is still available.',
+    'Браузер не поддерживает прямое подключение по Bluetooth. Используйте Chrome или Edge на компьютере либо Chrome на Android. Воспроизведение CSV доступно.',
+    'このブラウザーは Bluetooth の直接接続に対応していません。パソコンの Chrome または Edge、あるいは Android 版 Chrome をお使いください。CSV は再生できます。',
+    'Dieser Browser unterstützt keine direkte Bluetooth-Verbindung. Verwenden Sie Chrome oder Edge auf dem Computer oder Chrome unter Android. Die CSV-Wiedergabe ist weiterhin möglich.'
+  ],
+  '仪表未连接。': ['The meter is not connected.', 'Прибор не подключён.', 'メーターが接続されていません。', 'Das Messgerät ist nicht verbunden.'],
+  '仪表读数已过期，请等待新读数。': [
+    'The meter reading is out of date. Wait for a new reading.',
+    'Показание устарело. Дождитесь нового измерения.',
+    '測定値が古くなっています。次の測定値をお待ちください。',
+    'Der Messwert ist veraltet. Warten Sie auf einen neuen Messwert.'
+  ],
+  '当前档位不支持手动量程。': [
+    'Manual ranging is unavailable in this mode.',
+    'В этом режиме нельзя выбрать диапазон вручную.',
+    '現在の測定モードでは手動でレンジを設定できません。',
+    'In diesem Modus ist keine manuelle Messbereichswahl möglich.'
+  ],
+  '上一条控制命令尚未完成。': [
+    'The previous control command is still pending.',
+    'Предыдущая команда управления ещё не выполнена.',
+    '前の制御コマンドの処理が完了していません。',
+    'Der vorherige Steuerbefehl ist noch nicht abgeschlossen.'
+  ],
+  '请勿连续切换 REL。': [
+    'Wait before toggling REL again.',
+    'Подождите, прежде чем снова переключать REL.',
+    'REL を続けて切り替えないでください。',
+    'Warten Sie, bevor Sie REL erneut umschalten.'
+  ],
+  'Unsupported DM40 command: {0}': [
+    'Unsupported DM40 command: {0}',
+    'Неподдерживаемая команда DM40: {0}',
+    '未対応の DM40 コマンドです（{0}）。',
+    'Nicht unterstützter DM40-Befehl: {0}'
+  ],
+  '{0} 等待仪表响应…': [
+    '{0} · Waiting for the meter to respond…',
+    '{0} · Ожидание ответа прибора…',
+    '{0} · メーターの応答を待っています…',
+    '{0} · Warten auf Antwort des Messgeräts…'
+  ],
+  '控制写入超时，已断开，请核对仪表状态。': [
+    'The control write timed out. The meter was disconnected. Check the meter display.',
+    'Время записи команды истекло. Соединение разорвано. Проверьте состояние прибора на его дисплее.',
+    '制御コマンドの書き込みがタイムアウトしたため、接続を切断しました。メーター本体で状態を確認してください。',
+    'Zeitüberschreitung beim Schreiben des Steuerbefehls. Verbindung getrennt. Prüfen Sie den Status am Messgerät.'
+  ],
+  '{0} 回读超时，请核对仪表状态。': [
+    '{0} · Readback timed out. Check the meter display.',
+    '{0} · Время ожидания подтверждения истекло. Проверьте дисплей прибора.',
+    '{0} · 状態の読み取りがタイムアウトしました。メーター本体で状態を確認してください。',
+    '{0} · Zeitüberschreitung beim Rücklesen. Prüfen Sie die Anzeige am Messgerät.'
+  ],
+  '{0} 排队超时，未发送。': [
+    '{0} · Timed out in the queue. Command not sent.',
+    '{0} · Время ожидания в очереди истекло. Команда не отправлена.',
+    '{0} · 送信待ちのままタイムアウトしました。コマンドは送信されていません。',
+    '{0} · Zeitüberschreitung in der Warteschlange. Befehl nicht gesendet.'
+  ],
+  '控制写入失败，已断开，请核对仪表状态。': [
+    'The control write failed. The meter was disconnected. Check the meter display.',
+    'Не удалось записать команду. Соединение разорвано. Проверьте состояние прибора на его дисплее.',
+    '制御コマンドの書き込みに失敗したため、接続を切断しました。メーター本体で状態を確認してください。',
+    'Schreiben des Steuerbefehls fehlgeschlagen. Verbindung getrennt. Prüfen Sie den Status am Messgerät.'
+  ],
+  '未选择仪表，请检查仪表蓝牙是否开启。': [
+    'No meter selected. Check that Bluetooth is enabled on the meter.',
+    'Прибор не выбран. Убедитесь, что на нём включён Bluetooth.',
+    'メーターが選択されていません。メーターの Bluetooth がオンになっているか確認してください。',
+    'Kein Messgerät ausgewählt. Prüfen Sie, ob Bluetooth am Messgerät eingeschaltet ist.'
+  ],
+  '蓝牙权限受限，请检查浏览器和系统权限。': [
+    'Bluetooth access is restricted. Check browser and system permissions.',
+    'Доступ к Bluetooth ограничен. Проверьте разрешения браузера и системы.',
+    'Bluetooth の使用が制限されています。ブラウザーとシステムの権限を確認してください。',
+    'Bluetooth-Zugriff eingeschränkt. Prüfen Sie die Berechtigungen im Browser und im Betriebssystem.'
+  ],
+  '蓝牙连接失败，请确认仪表未被其他客户端占用。': [
+    'Bluetooth connection failed. Check that no other client is using the meter.',
+    'Не удалось подключиться по Bluetooth. Убедитесь, что прибор не занят другим клиентом.',
+    'Bluetooth 接続に失敗しました。他のクライアントがメーターを使用していないか確認してください。',
+    'Bluetooth-Verbindung fehlgeschlagen. Prüfen Sie, ob ein anderer Client das Messgerät verwendet.'
+  ],
+  '蓝牙连接失败，请确认仪表未被其他客户端占用。{0}': [
+    'Bluetooth connection failed. Check that no other client is using the meter. {0}',
+    'Не удалось подключиться по Bluetooth. Убедитесь, что прибор не занят другим клиентом. {0}',
+    'Bluetooth 接続に失敗しました。他のクライアントがメーターを使用していないか確認してください。{0}',
+    'Bluetooth-Verbindung fehlgeschlagen. Prüfen Sie, ob ein anderer Client das Messgerät verwendet. {0}'
+  ],
+  '蓝牙连接中断，已保留本次采集。': [
+    'Bluetooth connection lost. The data collected so far is still available.',
+    'Соединение Bluetooth прервано. Собранные данные по-прежнему доступны.',
+    'Bluetooth 接続が切れました。今回の測定データは保持されています。',
+    'Bluetooth-Verbindung unterbrochen. Die bisher erfassten Daten sind weiterhin verfügbar.'
+  ],
+  '连接超时，请检查仪表及系统蓝牙。': [
+    'Connection timed out. Check Bluetooth on the meter and your device.',
+    'Время подключения истекло. Проверьте Bluetooth на приборе и на своём устройстве.',
+    '接続がタイムアウトしました。メーターと端末の Bluetooth 設定を確認してください。',
+    'Zeitüberschreitung beim Verbinden. Prüfen Sie Bluetooth am Messgerät und auf Ihrem Gerät.'
+  ],
+  '读数已过期或档位已变化，控制命令未发送。': [
+    'The reading is out of date or the mode has changed. Control command not sent.',
+    'Показание устарело или режим измерения изменился. Команда управления не отправлена.',
+    '測定値が古いか、測定モードが変わったため、制御コマンドを送信しませんでした。',
+    'Messwert veraltet oder Messmodus geändert. Steuerbefehl nicht gesendet.'
+  ],
+  'REL 已发送，仪表不回报相对值状态，请查看表屏。': [
+    'REL sent. The meter does not report REL status. Check the meter display.',
+    'Команда REL отправлена. Прибор не сообщает состояние REL. Проверьте дисплей прибора.',
+    'REL を送信しました。メーターは REL の状態を返さないため、本体の表示を確認してください。',
+    'REL gesendet. Das Messgerät meldet den REL-Status nicht zurück. Prüfen Sie die Geräteanzeige.'
+  ],
+  '已回读到目标状态。': [
+    'The meter confirmed the requested state.',
+    'Прибор подтвердил запрошенное состояние.',
+    'メーターからの応答で指定した状態を確認しました。',
+    'Das Messgerät hat den angeforderten Zustand bestätigt.'
+  ],
+  '10 秒内没有有效测量帧，已断开。请检查仪表状态。': [
+    'Disconnected after 10 seconds without a valid measurement frame. Check the meter.',
+    'За 10 секунд не получено ни одного корректного кадра измерений. Соединение разорвано. Проверьте прибор.',
+    '有効な測定フレームを 10 秒間受信できなかったため、接続を切断しました。メーターの状態を確認してください。',
+    'Verbindung getrennt, da 10 Sekunden lang kein gültiger Messdatenrahmen einging. Prüfen Sie das Messgerät.'
+  ],
+
+  // CSV playback, capture and recording
+  '表头不匹配，请选择 DM40 导出的 CSV。': [
+    'The CSV header does not match. Select a CSV file exported by DM40.',
+    'Заголовок CSV не соответствует формату. Выберите CSV-файл, экспортированный из DM40.',
+    'ヘッダーが一致しません。DM40 からエクスポートした CSV を選択してください。',
+    'Die CSV-Kopfzeile stimmt nicht überein. Wählen Sie eine aus DM40 exportierte CSV-Datei.'
+  ],
+  'CSV 第 {0} 行格式错误或时间倒序。': [
+    'CSV line {0} has an invalid format or a timestamp earlier than the previous one.',
+    'В строке {0} CSV-файла неверный формат или время указано раньше, чем в предыдущей строке.',
+    'CSV の {0} 行目の形式が正しくないか、時刻が前の行よりも早くなっています。',
+    'CSV-Zeile {0} hat ein ungültiges Format oder einen früheren Zeitstempel als die vorherige Zeile.'
+  ],
+  '最多可载入 100000 个样本。': [
+    'You can load up to 100,000 samples.',
+    'Можно загрузить не более 100 000 отсчётов.',
+    '読み込めるサンプル数は最大 100,000 件です。',
+    'Sie können bis zu 100.000 Messwerte laden.'
+  ],
+  '没有可回放的样本。': [
+    'No samples available for playback.',
+    'Нет отсчётов для воспроизведения.',
+    '再生できるサンプルがありません。',
+    'Keine Messwerte zur Wiedergabe vorhanden.'
+  ],
+  '没有有效数值可导出。': [
+    'No valid readings to export.',
+    'Нет действительных показаний для экспорта.',
+    'エクスポートできる有効な測定値がありません。',
+    'Keine gültigen Messwerte zum Exportieren vorhanden.'
+  ],
+  'CSV 仅包含有效数值，已跳过过载读数。': [
+    'The CSV contains only valid readings. Overload readings were skipped.',
+    'В CSV включены только действительные показания. Значения за пределами диапазона пропущены.',
+    'CSV には有効な測定値のみを出力しました。オーバーレンジの測定値は除外しました。',
+    'Die CSV-Datei enthält nur gültige Messwerte. Werte mit Bereichsüberschreitung wurden übersprungen.'
+  ],
+  '请先断开仪表。': [
+    'Disconnect the meter first.',
+    'Сначала отключите прибор.',
+    '先にメーターの接続を切断してください。',
+    'Trennen Sie zuerst die Verbindung zum Messgerät.'
+  ],
+  '当前采集尚未导出，确认替换本次采集数据？': [
+    'You have not exported the current measurements. Replace them?',
+    'Текущие данные измерений ещё не экспортированы. Заменить их?',
+    '今回の測定データはまだエクスポートされていません。置き換えますか？',
+    'Die aktuellen Messdaten wurden noch nicht exportiert. Möchten Sie sie ersetzen?'
+  ],
+  '已达到 100000 点上限，采集已停止，请导出 CSV。': [
+    'Acquisition stopped at the 100,000-sample limit. Export the CSV file.',
+    'Сбор данных остановлен по достижении предела в 100 000 отсчётов. Экспортируйте CSV-файл.',
+    '上限の 100,000 点に達したため、データの取得を停止しました。CSV をエクスポートしてください。',
+    'Die Erfassung wurde nach 100.000 Messwerten angehalten. Exportieren Sie die CSV-Datei.'
+  ],
+  '请先连接实时仪表。': [
+    'Connect to a live meter first.',
+    'Сначала подключите прибор для измерений в реальном времени.',
+    '先に実機を接続してください。',
+    'Verbinden Sie zuerst ein Messgerät für die Live-Messung.'
+  ],
+  '上次录制尚未下载，确认覆盖？': [
+    'You have not downloaded the previous recording. Overwrite it?',
+    'Предыдущая запись ещё не скачана. Перезаписать её?',
+    '前回の記録はまだダウンロードされていません。上書きしますか？',
+    'Die vorherige Aufzeichnung wurde noch nicht heruntergeladen. Überschreiben?'
+  ]
+});
+
+</script>
+<script>
+'use strict';
+// Simplified Chinese source → English, Russian, Japanese, German.
+DM40I18n.add({
+  '仪表资源':['Instrument resource', 'Ресурс прибора', '機器リソース', 'Geräteressource'],
+  '断开':['Disconnect', 'Отключить', '切断', 'Trennen'],
+  '万用表':['Multimeter', 'Мультиметр', 'マルチメーター', 'Multimeter'],
+  '读表':['Read meter', 'Считать', '測定値を取得', 'Messwert lesen'],
+  '功率':['Power', 'Мощность', '電力', 'Leistung'],
+  '读取功率':['Read power', 'Измерить', '電力を取得', 'Leistung lesen'],
+  '定时读表 · 1 秒':['Read every 1 s', 'Измерять каждую секунду', '1 秒ごとに測定', 'Jede Sekunde messen'],
+  '示波波形':['Scope waveform', 'Осциллограмма', 'オシロスコープ波形', 'Oszillogramm'],
+  '读取波形':['Read waveform', 'Считать сигнал', '波形を取得', 'Signal lesen'],
+  '电压随时间变化的波形':['Voltage over time', 'Напряжение во времени', '電圧の時間変化', 'Spannungsverlauf'],
+  '自动刷新 · 2 秒':['Refresh every 2 s', 'Обновлять каждые 2 с', '2 秒ごとに更新', 'Alle 2 s aktualisieren'],
+  '信号发生器':['Signal generator', 'Генератор сигналов', '信号発生器', 'Signalgenerator'],
+  '波形':['Waveform', 'Форма сигнала', '波形', 'Signalform'],
+  '正弦波':['Sine', 'Синус', '正弦波', 'Sinus'],
+  '方波':['Square', 'Прямоугольная', '矩形波', 'Rechteck'],
+  '三角波':['Triangle', 'Треугольник', '三角波', 'Dreieck'],
+  '斜坡波':['Ramp', 'Пила', 'ランプ波', 'Rampe'],
+  '正弦波 · SIN':['Sine · SIN', 'Синус · SIN', '正弦波 · SIN', 'Sinus · SIN'],
+  '方波 · SQU':['Square · SQU', 'Прямоуг. · SQU', '矩形波 · SQU', 'Rechteck · SQU'],
+  '三角波 · TRI':['Triangle · TRI', 'Треугольник · TRI', '三角波 · TRI', 'Dreieck · TRI'],
+  '斜坡波 · RAMP':['Ramp · RAMP', 'Пила · RAMP', 'ランプ波 · RAMP', 'Rampe · RAMP'],
+  '频率 · Hz':['Frequency · Hz', 'Частота · Гц', '周波数 · Hz', 'Frequenz · Hz'],
+  '幅度 · Vpp':['Amplitude · Vpp', 'Размах · Vpp', '振幅 · Vpp', 'Amplitude · Vpp'],
+  '偏置 · V':['Offset · V', 'Смещение · В', 'オフセット · V', 'Offset · V'],
+  '占空比 · %':['Duty cycle · %', 'Заполнение · %', 'デューティ比 · %', 'Tastgrad · %'],
+  '读取参数':['Read settings', 'Считать', '設定を取得', 'Auslesen'],
+  '应用参数':['Apply settings', 'Применить', '設定を適用', 'Übernehmen'],
+  '开启输出':['Enable output', 'Включить выход', '出力オン', 'Einschalten'],
+  '关闭输出':['Disable output', 'Выключить выход', '出力オフ', 'Ausschalten'],
+  'SCPI 查询':['SCPI query', 'Запрос SCPI', 'SCPI クエリ', 'SCPI-Abfrage'],
+  '只读':['Read-only', 'Только чтение', '読み取り専用', 'Nur Lesen'],
+  '只读 SCPI 命令':['Read-only SCPI command', 'Команда SCPI только для чтения', '読み取り専用 SCPI コマンド', 'SCPI-Lesebefehl'],
+  '查询':['Query', 'Запрос', '照会', 'Abfragen'],
+  '逻辑电平 0 至 3 V（3 Vpp，偏置 1.5 V）':['0–3 V logic level (3 Vpp, 1.5 V offset)', 'Логические уровни 0–3 В (размах 3 В, смещение 1,5 В)', 'ロジックレベル 0～3 V（3 Vpp、オフセット 1.5 V）', 'Logikpegel 0–3 V (3 Vpp, 1,5 V Offset)'],
+  '{0} Vpp · 偏置 {1} V':['{0} Vpp · {1} V offset', 'Размах {0} В · смещение {1} В', '{0} Vpp · オフセット {1} V', '{0} Vpp · Offset {1} V'],
+  '占空比 {0}%':['{0}% duty cycle', 'Заполнение {0}%', 'デューティ比 {0}%', 'Tastgrad {0} %'],
+  '频率上限 50 kHz':['Maximum frequency 50 kHz', 'Максимальная частота 50 кГц', '上限周波数 50 kHz', 'Maximale Frequenz 50 kHz'],
+  '高频方波固定为 3 Vpp，偏置 1.5 V':['High-frequency square waves use a fixed 3 Vpp with a 1.5 V offset.', 'Для высокочастотных прямоугольных импульсов размах фиксирован на 3 В, смещение на 1,5 В.', '高周波の矩形波は振幅 3 Vpp、オフセット 1.5 V に固定されます。', 'Hochfrequente Rechtecksignale sind auf 3 Vpp bei 1,5 V Offset festgelegt.'],
+  '方波最高 10 MHz，超过 50 kHz 固定为 0 至 3 V':['Square waves up to 10 MHz. Output is fixed at 0–3 V above 50 kHz.', 'Прямоугольные импульсы до 10 МГц. Выше 50 кГц уровни фиксированы на 0 и 3 В.', '矩形波は最大 10 MHz。50 kHz を超えると出力は 0～3 V に固定されます。', 'Rechtecksignale bis 10 MHz. Über 50 kHz ist der Pegel auf 0–3 V festgelegt.'],
+  '未连接':['Disconnected', 'Нет связи', '未接続', 'Getrennt'],
+  '更新于 {0}':['Updated {0}', 'Обновлено {0}', '最終更新 {0}', 'Aktualisiert {0}'],
+  '暂无读数':['No reading yet', 'Нет показаний', '測定値なし', 'Noch kein Messwert'],
+  '暂无应答':['No reply yet', 'Нет ответа', '応答なし', 'Noch keine Antwort'],
+  '输出未知':['Output unknown', 'Состояние выхода неизвестно', '出力状態不明', 'Ausgangsstatus unbekannt'],
+  '输出已开启':['Output on', 'Выход включён', '出力オン', 'Ausgang ein'],
+  '输出已关闭':['Output off', 'Выход выключен', '出力オフ', 'Ausgang aus'],
+  '回读：{0}':['Readback · {0}', 'Считано · {0}', '読取値　{0}', 'Ausgelesen · {0}'],
+  '暂无回读参数':['No settings read yet', 'Параметры ещё не считаны', '設定は未取得です', 'Noch keine Einstellungen ausgelesen'],
+  '暂无波形':['No waveform yet', 'Нет осциллограммы', '波形なし', 'Noch kein Signal'],
+  '{0} 点 · 点间隔 {1} {2}':['{0} points · {1} {2} apart', 'Точек {0} · шаг {1} {2}', '{0} 点 · 点間隔 {1} {2}', '{0} Punkte · Abstand {1} {2}'],
+  '偏置 ± 幅度的一半必须在 0 至 3 V 内。':['Offset ± half the peak-to-peak amplitude must stay within 0–3 V.', 'Смещение ± половина размаха должно оставаться в пределах 0–3 В.', 'オフセット ± 振幅（Vpp）の半分が 0～3 V の範囲に収まるようにしてください。', 'Offset ± die Hälfte des Spitze-Spitze-Werts muss im Bereich 0–3 V bleiben.'],
+  '断开连接不会关闭信号输出，确认继续？':['Disconnecting will not turn off the signal output. Continue?', 'При разрыве соединения выход не выключится. Продолжить?', '切断しても信号出力は停止しません。続行しますか？', 'Das Trennen der Verbindung schaltet den Signalausgang nicht aus. Fortfahren?'],
+  '确认写入发生器参数？':['Apply these generator settings?', 'Записать эти параметры генератора?', '信号発生器に次の設定を書き込みますか？', 'Diese Generatoreinstellungen übernehmen?'],
+  '已确认接线和负载允许以下信号，开启输出？':['Check that the wiring and load can handle the signal below. Enable output?', 'Убедитесь, что проводка и нагрузка рассчитаны на указанный сигнал. Включить выход?', '配線と負荷が次の信号に対応していることを確認してください。出力をオンにしますか？', 'Prüfen Sie, ob Verkabelung und Last für das folgende Signal geeignet sind. Ausgang einschalten?'],
+  '设备回读：{0}':['Device readback · {0}', 'Считано с прибора · {0}', '機器の読取値　{0}', 'Vom Gerät ausgelesen · {0}'],
+  '自动电压':['Auto voltage', 'Напряжение (авто)', '電圧（自動）', 'Spannung (Auto)'],
+  '自动电流':['Auto current', 'Ток (авто)', '電流（自動）', 'Strom (Auto)'],
+  '有功功率':['Active power', 'Активная мощность', '有効電力', 'Wirkleistung'],
+  '无有效读数':['No valid reading', 'Нет достоверных данных', '有効な測定値なし', 'Kein gültiger Messwert'],
+  '未识别到 OpenDM40 A/B/C，请检查设备及 IDN 仿真设置。':['OpenDM40 A/B/C not recognized. Check the device and IDN emulation settings.', 'OpenDM40 A/B/C не распознан. Проверьте прибор и настройки эмуляции IDN.', 'OpenDM40 A/B/C を認識できません。機器と IDN エミュレーション設定を確認してください。', 'OpenDM40 A/B/C nicht erkannt. Gerät und IDN-Emulation prüfen.'],
+  'SCPI 数值无效。':['Invalid SCPI numeric value.', 'Недопустимое числовое значение SCPI.', 'SCPI の数値が無効です。', 'Ungültiger SCPI-Zahlenwert.'],
+  '未返回测量档位。':['The meter did not report a measurement mode.', 'Прибор не сообщил режим измерения.', '測定モードが返されませんでした。', 'Das Gerät hat keine Messart gemeldet.'],
+  '读取时仪表已切档，请重新读表。':['The measurement mode changed during the read. Read the meter again.', 'Режим измерения изменился во время чтения. Считайте показание ещё раз.', '読み取り中に測定モードが変わりました。再度取得してください。', 'Die Messart hat sich beim Auslesen geändert. Messwert erneut lesen.'],
+  '请先在仪表上选择功率档。':['Select power mode on the meter first.', 'Сначала выберите на приборе режим измерения мощности.', '先に本体で電力測定モードを選択してください。', 'Zuerst am Gerät die Leistungsmessung wählen.'],
+  '功率数据字段数不符。':['Unexpected number of power readings.', 'Неожиданное число полей в данных мощности.', '電力データの項目数が一致しません。', 'Unerwartete Anzahl an Leistungswerten.'],
+  '屏幕波形前导信息无效。':['Invalid screen waveform preamble.', 'Неверный заголовок экранной осциллограммы.', '画面波形のプリアンブルが無効です。', 'Ungültige Präambel der Bildschirmkurve.'],
+  '波形数据长度不符。':['Unexpected waveform data length.', 'Длина данных осциллограммы не совпадает.', '波形データの長さが一致しません。', 'Unerwartete Länge der Signaldaten.'],
+  '波形数据无效。':['Invalid waveform data.', 'Неверные данные осциллограммы.', '波形データが無効です。', 'Ungültige Signaldaten.'],
+  '波形时间无效。':['Invalid waveform timing.', 'Неверные временные параметры осциллограммы.', '波形の時間情報が無効です。', 'Ungültige Zeitangaben für die Signalkurve.'],
+  '发生器回读超出范围。':['The reported generator settings are out of range.', 'Считанные параметры генератора вне допустимого диапазона.', '取得した発生器の設定値が範囲外です。', 'Die ausgelesenen Generatorwerte liegen außerhalb des zulässigen Bereichs.'],
+  '无法确认输出状态。':['Could not verify the output state.', 'Не удалось проверить состояние выхода.', '出力状態を確認できません。', 'Der Ausgangsstatus konnte nicht bestätigt werden.'],
+  '波形、频率、幅度、偏置或占空比不合法。':['Check the waveform, frequency, amplitude, offset and duty cycle.', 'Проверьте форму сигнала, частоту, размах, смещение и коэффициент заполнения.', '波形、周波数、振幅、オフセット、デューティ比を確認してください。', 'Signalform, Frequenz, Amplitude, Offset und Tastgrad prüfen.'],
+  '50 kHz 以上方波为固定逻辑电平，请使用 3 Vpp、偏置 1.5 V。':['Square waves above 50 kHz use fixed logic levels. Set 3 Vpp and a 1.5 V offset.', 'Выше 50 кГц уровни прямоугольных импульсов фиксированы. Задайте размах 3 В и смещение 1,5 В.', '50 kHz を超える矩形波はロジックレベルが固定されます。振幅を 3 Vpp、オフセットを 1.5 V にしてください。', 'Rechtecksignale über 50 kHz haben feste Logikpegel. 3 Vpp und 1,5 V Offset einstellen.'],
+  '请先关闭发生器输出。':['Turn off the generator output first.', 'Сначала выключите выход генератора.', '先に発生器の出力をオフにしてください。', 'Zuerst den Generatorausgang ausschalten.'],
+  '发生器配置回读不符，请重新读取参数和输出状态。':['Generator settings did not match. Read the settings and output state again.', 'Считанные параметры генератора не совпадают с заданными. Считайте параметры и состояние выхода ещё раз.', '発生器の設定が一致しません。設定と出力状態を再度取得してください。', 'Generatoreinstellungen stimmen nicht überein. Einstellungen und Ausgangsstatus erneut auslesen.'],
+  '发生器输出状态回读不符。':['The reported generator output state differs from the requested state.', 'Состояние выхода генератора не совпадает с заданным.', '発生器の出力状態が指示と一致しません。', 'Der gemeldete Ausgangsstatus des Generators stimmt nicht mit der Vorgabe überein.'],
+  '仅允许白名单内的单条只读 SCPI 查询。':['Enter one read-only SCPI query from the allowed list.', 'Введите один запрос SCPI для чтения из списка разрешённых.', '許可された読み取り専用 SCPI クエリを 1 件だけ入力してください。', 'Nur eine einzelne zugelassene SCPI-Leseabfrage ist erlaubt.'],
+  '选择设备':['Choose device', 'Выбрать прибор', '機器を選択', 'Gerät wählen'],
+  '蓝牙 · SPP 串口':['Bluetooth · SPP', 'Bluetooth · SPP', 'Bluetooth · SPP', 'Bluetooth · SPP'],
+  'OpenDM40 蓝牙 SPP':['OpenDM40 Bluetooth SPP', 'OpenDM40 Bluetooth SPP', 'OpenDM40 Bluetooth SPP', 'OpenDM40 Bluetooth SPP'],
+  '直连接口不可用':['Direct connection unavailable', 'Прямое подключение недоступно', '直接接続は利用できません', 'Direktverbindung nicht verfügbar'],
+  '需要支持 WebUSB 或 Web Serial 的桌面浏览器和安全上下文。':['Use a desktop browser with WebUSB or Web Serial in a secure context.', 'Используйте защищённый контекст и настольный браузер с поддержкой WebUSB или Web Serial.', '安全なコンテキストで、WebUSB または Web Serial 対応のデスクトップブラウザーを使用してください。', 'Einen Desktopbrowser mit WebUSB oder Web Serial in einem sicheren Kontext verwenden.'],
+  '请先断开原厂 BLE 连接。':['Disconnect the original BLE connection first.', 'Сначала отключите штатное соединение BLE.', '先に純正 BLE 接続を切断してください。', 'Zuerst die BLE-Verbindung zur Originalfirmware trennen.'],
+  '仪表已断开，请核实实际输出。':['Meter disconnected. Verify the actual output on the meter.', 'Связь с прибором прервана. Проверьте состояние выхода на приборе.', '接続が切れました。本体で実際の出力を確認してください。', 'Verbindung getrennt. Den tatsächlichen Ausgangszustand am Gerät prüfen.'],
+  '连接已变化。':['Connection changed.', 'Соединение изменилось.', '接続が変更されました。', 'Verbindung geändert.'],
+  '仪表参数或状态已变化，请重新读取。':['The meter settings or state changed. Read them again.', 'Параметры или состояние прибора изменились. Считайте их ещё раз.', '機器の設定または状態が変わりました。再度取得してください。', 'Geräteeinstellungen oder Status haben sich geändert. Erneut auslesen.'],
+  '已取消选择或未发现设备。':['Selection canceled or no device found.', 'Выбор отменён или прибор не найден.', '選択がキャンセルされたか、機器が見つかりません。', 'Auswahl abgebrochen oder kein Gerät gefunden.'],
+  '请检查仪表实际状态并重新连接。':['Check the actual state on the meter and reconnect.', 'Проверьте состояние на приборе и подключитесь заново.', '本体で実際の状態を確認し、再接続してください。', 'Den tatsächlichen Gerätestatus prüfen und erneut verbinden.'],
+  '请核实仪表实际输出。':['Verify the actual output on the meter.', 'Проверьте фактический выходной сигнал на приборе.', '本体で実際の出力を確認してください。', 'Das tatsächliche Ausgangssignal am Gerät prüfen.'],
+  '页面已离开，请重新连接并核实仪表实际输出。':['You left the page. Reconnect and verify the actual output on the meter.', 'Вы покинули страницу. Подключитесь заново и проверьте выходной сигнал на приборе.', 'ページから移動しました。再接続し、本体で実際の出力を確認してください。', 'Die Seite wurde verlassen. Erneut verbinden und das tatsächliche Ausgangssignal am Gerät prüfen.'],
+  '输出状态必须为布尔值。':['Output state must be a Boolean.', 'Состояние выхода должно быть логическим значением.', '出力状態には真偽値が必要です。', 'Der Ausgangsstatus muss ein boolescher Wert sein.'],
+  'SCPI 响应无效。':['Invalid SCPI response.', 'Неверный ответ SCPI.', 'SCPI 応答が無効です。', 'Ungültige SCPI-Antwort.'],
+  '不是 OpenDM40 USB 设备。':['This USB device is not an OpenDM40.', 'Это USB-устройство не является OpenDM40.', 'この USB 機器は OpenDM40 ではありません。', 'Dieses USB-Gerät ist kein OpenDM40.'],
+  '找不到 USBTMC 双向批量端点。':['Could not find USBTMC bulk endpoints for both directions.', 'Не найдены конечные точки USBTMC для двусторонней передачи данных.', 'USBTMC の送受信用バルクエンドポイントが見つかりません。', 'USBTMC-Bulk-Endpunkte für beide Richtungen fehlen.'],
+  'USBTMC 写入不完整。':['Incomplete USBTMC write.', 'Неполная запись USBTMC.', 'USBTMC の書き込みが不完全です。', 'USBTMC-Schreibvorgang unvollständig.'],
+  'USBTMC 读取失败。':['USBTMC read failed.', 'Ошибка чтения USBTMC.', 'USBTMC の読み取りに失敗しました。', 'USBTMC-Lesefehler.'],
+  'USBTMC 数据截断。':['Truncated USBTMC data.', 'Данные USBTMC обрезаны.', 'USBTMC データが途中で切れました。', 'USBTMC-Daten abgeschnitten.'],
+  'USBTMC 响应头错误。':['Invalid USBTMC response header.', 'Неверный заголовок ответа USBTMC.', 'USBTMC 応答ヘッダーが無効です。', 'Ungültiger USBTMC-Antwortkopf.'],
+  'USBTMC 帧长度错误。':['Invalid USBTMC frame length.', 'Неверная длина кадра USBTMC.', 'USBTMC フレーム長が無効です。', 'Ungültige USBTMC-Rahmenlänge.'],
+  '请选择经典蓝牙 SPP 串口。':['Select a Bluetooth Classic SPP port.', 'Выберите последовательный порт Bluetooth Classic SPP.', 'Bluetooth Classic の SPP ポートを選択してください。', 'Einen Bluetooth-Classic-SPP-Anschluss wählen.'],
+  '蓝牙串口已断开。':['Bluetooth serial port disconnected.', 'Последовательный порт Bluetooth отключён.', 'Bluetooth シリアルポートが切断されました。', 'Serielle Bluetooth-Verbindung getrennt.'],
+  'SCPI 响应过长。':['SCPI response too long.', 'Слишком длинный ответ SCPI.', 'SCPI 応答が長すぎます。', 'SCPI-Antwort zu lang.'],
+  'SCPI 定长块头错误。':['Invalid SCPI definite-length block header.', 'Неверный заголовок блока SCPI фиксированной длины.', 'SCPI 定長ブロックのヘッダーが無効です。', 'Ungültiger SCPI-Blockkopf für feste Länge.'],
+  'SCPI 块长度错误。':['Invalid SCPI block length.', 'Неверная длина блока SCPI.', 'SCPI ブロック長が無効です。', 'Ungültige SCPI-Blocklänge.'],
+  'SCPI 块过长。':['SCPI block too large.', 'Слишком большой блок SCPI.', 'SCPI ブロックが大きすぎます。', 'SCPI-Block zu groß.'],
+  'SCPI 结束符错误。':['Invalid SCPI terminator.', 'Неверный символ завершения SCPI.', 'SCPI 終端文字が無効です。', 'Ungültiges SCPI-Endzeichen.'],
+  'USBTMC 提前结束。':['USBTMC response ended early.', 'Ответ USBTMC завершился раньше времени.', 'USBTMC 応答が途中で終了しました。', 'USBTMC-Antwort vorzeitig beendet.'],
+  '未知 SCPI 连接方式。':['Unknown SCPI connection type.', 'Неизвестный тип подключения SCPI.', '不明な SCPI 接続方式です。', 'Unbekannter SCPI-Verbindungstyp.'],
+  '当前浏览器不支持 WebUSB。':['This browser does not support WebUSB.', 'Браузер не поддерживает WebUSB.', 'このブラウザーは WebUSB に対応していません。', 'Dieser Browser unterstützt WebUSB nicht.'],
+  '当前浏览器不支持 Web Serial。':['This browser does not support Web Serial.', 'Браузер не поддерживает Web Serial.', 'このブラウザーは Web Serial に対応していません。', 'Dieser Browser unterstützt Web Serial nicht.'],
+  '连接已关闭。':['Connection closed.', 'Соединение закрыто.', '接続が閉じられました。', 'Verbindung geschlossen.'],
+  '仪表连接中断。':['Meter connection lost.', 'Связь с прибором потеряна.', '機器との接続が切れました。', 'Verbindung zum Gerät unterbrochen.'],
+  '上一条 SCPI 命令尚未完成。':['The previous SCPI command is still running.', 'Предыдущая команда SCPI ещё выполняется.', '前の SCPI コマンドが実行中です。', 'Der vorherige SCPI-Befehl läuft noch.'],
+  '需要 SCPI 命令。':['A SCPI command is required.', 'Требуется команда SCPI.', 'SCPI コマンドが必要です。', 'Ein SCPI-Befehl ist erforderlich.'],
+  'SCPI 格式错误：每条最多 64 字节，整行最多 255 字节，仅写入允许分号。':['Invalid SCPI format. Limit each command to 64 bytes and each line to 255 bytes. Semicolons are allowed only for writes.', 'Неверный формат SCPI. До 64 байт на команду и 255 байт на строку. Точки с запятой допустимы только при записи.', 'SCPI 形式が無効です。1 コマンド 64 バイト、1 行 255 バイトまでです。セミコロンは書き込み時のみ使用できます。', 'Ungültiges SCPI-Format. Höchstens 64 Byte pro Befehl und 255 Byte pro Zeile. Semikolons sind nur beim Schreiben zulässig.'],
+  'SCPI 通信超时。':['SCPI communication timed out.', 'Истекло время ожидания ответа SCPI.', 'SCPI 通信がタイムアウトしました。', 'Zeitüberschreitung bei der SCPI-Kommunikation.'],
+  '打开仪表超时。':['Timed out opening the meter.', 'Истекло время ожидания подключения к прибору.', '機器の接続がタイムアウトしました。', 'Zeitüberschreitung beim Verbinden mit dem Gerät.']
+});
+
 </script>
 <script>
 (function () {
@@ -996,7 +1937,7 @@ class LocalSession {
     this.seek(this.duration);
   }
   canReplace() {
-    return !this.dirty || confirm('当前采集尚未导出，确认替换本次采集数据？');
+    return !this.dirty || confirm(tr('当前采集尚未导出，确认替换本次采集数据？'));
   }
   change(state) {
     this.bridge = state;
@@ -1118,7 +2059,7 @@ class LocalSession {
         this.reset('live');
         return this.emit(true);
       case 'record':
-        if (this.unsaved && !confirm('上次录制尚未下载，确认覆盖？')) return;
+        if (this.unsaved && !confirm(tr('上次录制尚未下载，确认覆盖？'))) return;
         this.capture = [];
         this.unsaved = false;
         this.recording = true;
@@ -1440,6 +2381,13 @@ class LocalSession {
 </script>
 <script>
 'use strict';
+// The scope can also be loaded independently, without the page's language module.
+function instTr(key,...args){
+  return typeof tr==='function' ? tr(key,...args) : key.replace(/\{(\d+)\}/g,(_,i)=>args[i]);
+}
+function instMessage(message){
+  return typeof DM40I18n==='undefined' ? message : DM40I18n.message(message);
+}
 let controlBusy=false;
 function updateControl(online) {
   const p=points.at(-1), d=s?.deviceInfo;
@@ -1453,38 +2401,42 @@ function updateControl(online) {
     $(id).classList.toggle('selected',ready && !!on);
     $(id).setAttribute('aria-pressed',String(ready && !!on));
   }
-  const status=!online?'服务离线':!ready?'等待仪表连接':controlBusy?'正在提交…':
-    s.control?.message || (s.control?.pending?'等待仪表回读…':'已连接 · '+(names[p.mode]||p.mode));
+  const status=!online?instTr('服务离线'):!ready?instTr('等待仪表连接'):controlBusy?instTr('正在提交…'):
+    s.control?.message?instMessage(s.control.message):s.control?.pending?instTr('等待仪表回读…'):
+    instTr('已连接 · {0}',instTr(names[p.mode]||p.mode));
   if($('controlStatus').textContent!==status) text('controlStatus',status);
 }
 
 function mountControl(){
   const refresh=()=>updateControl(typeof online==='undefined'||online);
   $('targetMode').onchange=refresh;
+  if(typeof window!=='undefined')window.addEventListener('dm40-settings',refresh);
   async function send(command,label) {
     if(!command || controlBusy || s.control?.pending || s.bridge.state!=='connected')return;
     const switching=command===$('targetMode').value;
-    if(!confirm('仪表：'+s.bridge.device+'\n'+label+'？'+(switching?'\n请先断开被测回路，确认表笔插孔和目标档位匹配。':'')))return;
+    const prompt=[instTr('仪表：{0}',s.bridge.device),label];
+    if(switching)prompt.push(instTr('请先将表笔与被测回路断开，确认表笔插孔和目标档位匹配。'));
+    if(!confirm(prompt.join('\n')))return;
     controlBusy=true; refresh();
     try{
       const ok=await action('control',{command});
       if(ok)$('targetMode').value='';
-    }catch(e){toast(e.message)}
+    }catch(e){toast(instMessage(e.message))}
     finally {controlBusy=false;refresh()}
   }
-  $('switchMode').onclick=()=>send($('targetMode').value,'切换到'+$('targetMode').selectedOptions[0].textContent);
-  $('holdMode').onclick=()=>send(s.deviceInfo.hold?'hold-off':'hold-on',s.deviceInfo.hold?'解除读数保持':'保持读数');
+  $('switchMode').onclick=()=>send($('targetMode').value,instTr('切换到{0}？',$('targetMode').selectedOptions[0].textContent));
+  $('holdMode').onclick=()=>send(s.deviceInfo.hold?'hold-off':'hold-on',instTr(s.deviceInfo.hold?'解除读数保持？':'保持读数？'));
   $('autoMode').onclick=()=>{
     const auto=points.at(-1).range.startsWith('AUTO');
-    send(auto?'auto-off':'auto-on',auto?'关闭自动量程':'开启自动量程');
+    send(auto?'auto-off':'auto-on',instTr(auto?'关闭自动量程？':'开启自动量程？'));
   };
-  $('relative').onclick=()=>send('rel','切换 REL 相对测量，结果请查看仪表');
+  $('relative').onclick=()=>send('rel',instTr('切换 REL 相对测量？请在仪表上确认结果。'));
 }
 document.addEventListener('DOMContentLoaded',mountControl);
 
 let openScope;
 {
-  let graph,data,metrics,fft,filename='',csv='',isFFT=false,sourceName='';
+  let graph,data,metrics,fft,filename='',csv='',isFFT=false,sourceName='',problemText;
   const f=(x,unit='')=>Number.isFinite(x)?Number(x.toPrecision(6))+' '+unit:'—';
   const timeFmt=x=>Math.abs(x)>=1?f(x,'s'):Math.abs(x)>=1e-3?f(x*1e3,'ms'):Math.abs(x)>=1e-6||!x?f(x*1e6,'μs'):f(x*1e9,'ns');
   const hz=x=>x>=1e6?f(x/1e6,'MHz'):x>=1000?f(x/1000,'kHz'):f(x,'Hz');
@@ -1494,8 +2446,8 @@ let openScope;
     const dt=data.time[b]-data.time[a], dv=data.volts[b]-data.volts[a];
     text('cursorDiff','Δt '+timeFmt(dt)+'   ·   ΔV '+f(Math.abs(dv)<1e-14*metrics.vpp?0:dv,'V')+'   ·   1/|Δt| '+(dt?hz(1/Math.abs(dt)):'—'));
     return {symbol:'none',precision:15,silent:true,animation:false,data:[a,b].map((i,k)=>({
-      xAxis:data.time[i],lineStyle:{color:k?colors.trace:'#ffd14a',type:'dashed'},
-      label:{formatter:k?'B':'A',position:'insideEndTop',rotate:0,fontWeight:'bold'}
+      xAxis:data.time[i],lineStyle:{color:k?colors.trace:colors.gold,type:'dashed'},
+      label:{formatter:k?'B':'A',color:k?colors.trace:colors.gold,position:'insideEndTop',rotate:0,fontWeight:'bold'}
     }))};
   }
   // A flat typed series avoids allocating and cloning up to 500,000 point arrays.
@@ -1507,10 +2459,9 @@ let openScope;
     }
     return values;
   }
-  function draw(){
+  function draw(refresh=false){
     const n=data.time.length;
-    const values=isFFT?fft:timeSeries();
-    const tone=isFFT?'#51e3bb':'#ffd14a';
+    const tone=isFFT?colors.trace:colors.gold;
     const xfmt=isFFT?hz:timeFmt;
     const axis={type:'value',scale:true,axisLine:{show:false},axisTick:{show:false},
       splitLine:{lineStyle:{color:colors.grid,type:'dashed'}},splitNumber:$('scopePlot').clientWidth>540?8:4};
@@ -1518,37 +2469,46 @@ let openScope;
     $('timeView').classList.toggle('selected',!isFFT);
     $('fftView').classList.toggle('selected',isFFT);
     visible('scopeCursors',!isFFT);
-    text('scopeMeta',n+' 点 · '+(data.uniform?hz(1/data.dt)+' 采样':'非等间隔')+' · '+timeFmt(data.time[n-1]-data.time[0])+
-      (isFFT?' · FFT 前 '+(fft.length-1)*2+' 点 · Δf '+hz(fft[1][0])+' · Hann 窗 · 峰值谱':''));
+    const meta=[instTr('{0} 点',n),data.uniform?instTr('{0} 采样',hz(1/data.dt)):instTr('非等间隔'),timeFmt(data.time[n-1]-data.time[0])];
+    if(isFFT)meta.push(instTr('FFT 前 {0} 点 · Δf {1} · Hann 窗 · 峰值谱',(fft.length-1)*2,hz(fft[1][0])));
+    text('scopeMeta',meta.join(' · '));
+    // Merge styles only on settings changes, keeping the zoom and the original data.
+    const series={type:'line',dimensions:['x','voltage'],showSymbol:false,lineStyle:{width:1.6,color:tone},sampling:'lttb',
+      itemStyle:{color:tone},markLine:isFFT?undefined:cursorLines()};
+    if(!refresh)series.data=isFFT?fft:timeSeries();
     graph.setOption({
       animation:false,grid:{left:8,right:20,bottom:48,top:20,containLabel:true},
-      tooltip:{trigger:'axis',confine:true,renderMode:'richText',backgroundColor:'#252c2f',borderColor:colors.grid,
-        textStyle:{color:'#fff'},formatter:a=>a.length?xfmt(a[0].value[0])+'\n'+f(a[0].value[1],'V'):''},
+      tooltip:{trigger:'axis',confine:true,renderMode:'richText',backgroundColor:colors.card,borderColor:colors.grid,
+        textStyle:{color:colors.fg},formatter:a=>a.length?xfmt(a[0].value[0])+'\n'+f(a[0].value[1],'V'):''},
       xAxis:{...axis,min:'dataMin',max:'dataMax',axisLabel:{...label,showMaxLabel:false,formatter:xfmt}},
       yAxis:{...axis,splitNumber:5,axisLabel:{...label,formatter:n=>f(n,'V')}},
       // Filter before LTTB sampling so zooming in restores the original detail.
       dataZoom:[{type:'inside',filterMode:'filter'},{type:'slider',filterMode:'filter',bottom:5,height:20,borderColor:colors.grid,
-        textStyle:{color:colors.muted},fillerColor:'#51e3bb25',showDetail:false}],
-      series:[{type:'line',dimensions:['x','voltage'],data:values,showSymbol:false,lineStyle:{width:1.6,color:tone},sampling:'lttb',
-        itemStyle:{color:tone},markLine:isFFT?undefined:cursorLines()}]
-    },true);
+        backgroundColor:colors.card,handleStyle:{color:colors.card,borderColor:colors.muted},moveHandleStyle:{color:colors.muted},
+        dataBackground:{lineStyle:{color:colors.muted},areaStyle:{color:colors.muted}},
+        selectedDataBackground:{lineStyle:{color:tone},areaStyle:{color:tone}},
+        textStyle:{color:colors.muted},fillerColor:echarts.color?.modifyAlpha(colors.trace,.15),showDetail:false}],
+      series:[series]
+    },!refresh);
   }
-  function loadData(next,title) {
-    const analysis=DM40Scope.analyze(next);
-    data=next;metrics=analysis;fft=null;isFFT=false;sourceName=title;
-    text('scopeName',title||'1 kHz · 合成信号');
-    text('scopeKind',title?'本地 CSV':'离线示例');
-    const n=data.time.length;
-    for(const id of ['cursorA','cursorB'])$(id).max=n-1;
-    $('cursorA').value=Math.floor(n/4);
-    $('cursorB').value=Math.min(n-1,Math.floor(n/4)+(metrics.frequency&&data.uniform?Math.max(1,Math.round(1/data.dt/metrics.frequency)):Math.ceil(n/4)));
+  function renderStats(){
+    text('scopeName',sourceName||instTr('1 kHz · 合成信号'));
+    text('scopeKind',instTr(sourceName?'本地 CSV':'离线示例'));
     const m=metrics;
     $('scopeStats').replaceChildren(...[
       ['峰峰值',f(m.vpp,'V')],['有效值',f(m.rms,'V')],['平均值',f(m.mean,'V')],
       ['最小值',f(m.min,'V')],['最大值',f(m.max,'V')],['频率估计',m.frequency?hz(m.frequency):'—'],
       ['周期估计',m.frequency?timeFmt(1/m.frequency):'—']
-    ].map(([label,v])=>{const item=row('');item.append(row(label,'muted'),row(v,'reading'));return item}));
-    visible('scopeMsg',false);visible('columnForm',false);draw();
+    ].map(([label,v])=>{const item=row('');item.append(row(instTr(label),'muted'),row(v,'reading'));return item}));
+  }
+  function loadData(next,title) {
+    const analysis=DM40Scope.analyze(next);
+    data=next;metrics=analysis;fft=null;isFFT=false;sourceName=title;
+    const n=data.time.length;
+    for(const id of ['cursorA','cursorB'])$(id).max=n-1;
+    $('cursorA').value=Math.floor(n/4);
+    $('cursorB').value=Math.min(n-1,Math.floor(n/4)+(metrics.frequency&&data.uniform?Math.max(1,Math.round(1/data.dt/metrics.frequency)):Math.ceil(n/4)));
+    renderStats();clearProblem();visible('columnForm',false);draw();
   }
   function example(){
     const dt=1/256000;
@@ -1556,16 +2516,17 @@ let openScope;
     const volts=time.map(t=>1.2*Math.sin(2*Math.PI*1000*t)+.22*Math.sin(6*Math.PI*1000*t)+.15);
     loadData({time,volts,dt,uniform:true},'');
   }
-  function problem(msg){text('scopeMsg',msg);visible('scopeMsg',true)}
+  function problem(render){problemText=render;text('scopeMsg',render());visible('scopeMsg',true)}
+  function clearProblem(){problemText=null;visible('scopeMsg',false)}
   function parseFile(){
-    if(!csv)return problem('请先选择示波器 CSV 文件。');
+    if(!csv)return problem(()=>instTr('请先选择示波器 CSV 文件。'));
     const options={timeUnit:$('timeScale').value,voltageUnit:$('voltScale').value};
     for(const [key,id] of [['timeColumn','timeCol'],['voltageColumn','voltCol'],['intervalUs','stepUs']]){
       if($(id).value!=='')options[key]=Number($(id).value);
     }
     try{loadData(DM40Scope.parse(csv,options),filename)}
     catch(e){
-      problem(filename+'：'+e.message+' 当前仍显示'+(sourceName||'示例')+'。');
+      problem(()=>instTr('{0}：{1} 当前仍显示{2}。',filename,instMessage(e.message),sourceName||instTr('示例')));
       visible('columnForm',true);
     }
   }
@@ -1573,13 +2534,22 @@ let openScope;
     graph=echarts.init($('scopePlot'));
     new ResizeObserver(()=>{if(tab==='scopeTab')graph.resize()}).observe($('scopePlot'));
     for(const key of ['timeCol','voltCol']){
-      for(let i=0;i<32;i++)$(key).add(new Option('第 '+(i+1)+' 列',String(i)));
+      for(let i=0;i<32;i++)$(key).add(new Option(instTr('第 {0} 列',i+1),String(i)));
     }
+    if(typeof window!=='undefined')window.addEventListener('dm40-settings',()=>{
+      for(const key of ['timeCol','voltCol']){
+        for(const option of $(key).options){
+          if(/^\d+$/.test(option.value))option.text=instTr('第 {0} 列',Number(option.value)+1);
+        }
+      }
+      if(problemText)text('scopeMsg',problemText());
+      renderStats();draw(true);
+    });
     $('scopeOpen').onclick=()=>$('oscFile').click();
     $('scopeSettings').onclick=()=>visible('columnForm',$('columnForm').hidden);
     $('oscFile').onchange=async e=>{
       const file=e.target.files[0];e.target.value='';if(!file)return;
-      if(file.size>32*1024*1024)return problem('示波 CSV 文件不能超过 32 MiB。');
+      if(file.size>32*1024*1024)return problem(()=>instTr('示波 CSV 文件不能超过 32 MiB。'));
       $('scopeOpen').disabled=true;
       try{
         const buffer=await file.arrayBuffer();
@@ -1589,16 +2559,16 @@ let openScope;
         $('columnForm').reset();
         text('scopePreview',filename+'\n'+csv.slice(0,800).split(/\r?\n/).slice(0,5).join('\n'));
         parseFile();
-      }catch(e){problem('无法打开文件：'+e.message)}
+      }catch(e){problem(()=>instTr('无法打开文件：{0}',instMessage(e.message)))}
       finally{$('scopeOpen').disabled=false}
     };
     $('columnForm').onsubmit=e=>{e.preventDefault();parseFile()};
     $('scopeDemo').onclick=example;
     $('scopeReset').onclick=()=>graph.dispatchAction({type:'dataZoom',start:0,end:100});
-    $('timeView').onclick=()=>{isFFT=false;visible('scopeMsg',false);draw()};
+    $('timeView').onclick=()=>{isFFT=false;clearProblem();draw()};
     $('fftView').onclick=()=>{
-      try{fft??=DM40Scope.spectrum(data);isFFT=true;visible('scopeMsg',false);draw()}
-      catch(e){problem(e.message)}
+      try{fft??=DM40Scope.spectrum(data);isFFT=true;clearProblem();draw()}
+      catch(e){problem(()=>instMessage(e.message))}
     };
     for(const id of ['cursorA','cursorB'])$(id).oninput=()=>graph.setOption({series:[{markLine:cursorLines()}]});
     example();
@@ -2140,8 +3110,9 @@ let openScope;
     if (navigator.serial?.requestPort) ports.add(new Option('蓝牙 · SPP 串口', 'serial'));
     if (!ports.length || !window.isSecureContext) {
       ports.replaceChildren(new Option('直连接口不可用', ''));
-      el('error').textContent = '需要支持 WebUSB 或 Web Serial 的桌面浏览器和安全上下文。';
     }
+    DM40I18n.bind(root);
+    if (!ports.value) showError('需要支持 WebUSB 或 Web Serial 的桌面浏览器和安全上下文。');
     ports.onchange = controls;
     new ResizeObserver(() => { if (active && chart) chart.resize(); }).observe(el('plot'));
   }
@@ -2151,9 +3122,22 @@ let openScope;
 
   let analogDraft, backgroundCount = 0;
   const logicLevel = g => g.shape === 'SQU' && g.frequency > 50000;
-  const summary = g => `${shapes[g.shape]} (${g.shape}) · ${g.frequency} Hz · ` +
-    (logicLevel(g) ? '逻辑电平 0 至 3 V（3 Vpp，偏置 1.5 V）' : `${g.amplitude} Vpp · 偏置 ${g.offset} V`) +
-    (g.shape === 'SQU' ? ` · 占空比 ${g.duty}%` : '');
+  const summary = g => `${tr(shapes[g.shape])} (${g.shape}) · ${g.frequency} Hz · ` +
+    (logicLevel(g) ? tr('逻辑电平 0 至 3 V（3 Vpp，偏置 1.5 V）') : tr('{0} Vpp · 偏置 {1} V', g.amplitude, g.offset)) +
+    (g.shape === 'SQU' ? ' · ' + tr('占空比 {0}%', g.duty) : '');
+
+  let errors = [];
+  function showError(...messages) {
+    errors = messages.filter(Boolean);
+    el('error').textContent = errors.map(DM40I18n.message).join(' ');
+  }
+
+  function limitText() {
+    const shape = el('shape').value;
+    const fixed = logicLevel({shape, frequency:el('frequency').valueAsNumber});
+    el('limit').textContent = tr(shape !== 'SQU' ? '频率上限 50 kHz' :
+      fixed ? '高频方波固定为 3 Vpp，偏置 1.5 V' : '方波最高 10 MHz，超过 50 kHz 固定为 0 至 3 V');
+  }
 
   function limits() {
     const shape = el('shape').value;
@@ -2168,8 +3152,7 @@ let openScope;
       [el('amplitude').value, el('offset').value] = analogDraft;
       analogDraft = null;
     }
-    el('limit').textContent = shape !== 'SQU' ? '频率上限 50 kHz' :
-      fixed ? '高频方波固定为 3 Vpp，偏置 1.5 V' : '方波最高 10 MHz，超过 50 kHz 固定为 0 至 3 V';
+    limitText();
   }
 
   function stopAuto() {
@@ -2212,35 +3195,52 @@ let openScope;
       resetForm = true;
     }
     state = next;
-    const { connected, identity, resource, meter, power, wave, generator, output, reply, updatedAt } = state;
-    el('status').textContent = connected ? '已连接' : '未连接';
-    el('status').classList.toggle('od-ok', connected);
-    el('device').textContent = [resource, identity].filter(Boolean).join(' · ');
-    el('time').textContent = updatedAt ? '更新于 ' + new Date(updatedAt).toLocaleString('zh-CN') : '';
-    const stamp = time => time ? new Date(time).toLocaleTimeString('zh-CN',{hour12:false}) : '';
-    el('meterAt').textContent = stamp(next.meterAt);
-    el('powerAt').textContent = stamp(next.powerAt);
-    el('meter').textContent = meter || '暂无读数';
-    el('power').textContent = power || '暂无读数';
-    el('reply').textContent = reply || '暂无应答';
-    el('output').textContent = output == null ? '输出未知' : output ? '输出已开启' : '输出已关闭';
-    el('output').classList.toggle('warn', output === true);
-    el('actual').textContent = generator ? stamp(next.generatorAt) + ' 回读：' + summary(generator) : '暂无回读参数';
+    const { generator } = state;
     if (resetForm || !generator) {
       analogDraft = null;
       el('shape').value = generator?.shape || 'SIN';
       for (const [key] of fields) el(key).value = generator?.[key] ?? '';
     }
-    draw(wave);
-    if (wave) el('meta').textContent += ' · ' + stamp(next.waveAt);
+    paint();
   }
+
+  const resourceName = name => name === 'OpenDM40 蓝牙 SPP' ? tr(name) : name;
+
+  // Keep the original readings and SCPI reply for future locale changes.
+  function paint() {
+    const { connected, identity, resource, meter, power, wave, generator, output, reply, updatedAt } = state;
+    const { locale } = DM40I18n;
+    const stamp = time => time ? new Date(time).toLocaleTimeString(locale,{hour12:false}) : '';
+    const reading = value => value ? value.replace(/^[\p{Script=Han}]+(?=  )|无有效读数/gu, s => tr(s)) : tr('暂无读数');
+    el('status').textContent = tr(connected ? '已连接' : '未连接');
+    el('status').classList.toggle('od-ok', connected);
+    el('device').textContent = [resourceName(resource), identity].filter(Boolean).join(' · ');
+    el('time').textContent = updatedAt ? tr('更新于 {0}', new Date(updatedAt).toLocaleString(locale)) : '';
+    el('meterAt').textContent = stamp(state.meterAt);
+    el('powerAt').textContent = stamp(state.powerAt);
+    el('meter').textContent = reading(meter);
+    el('power').textContent = reading(power);
+    el('reply').textContent = reply || tr('暂无应答');
+    el('output').textContent = tr(output == null ? '输出未知' : output ? '输出已开启' : '输出已关闭');
+    el('output').classList.toggle('warn', output === true);
+    el('actual').textContent = generator ? stamp(state.generatorAt) + ' ' + tr('回读：{0}', summary(generator)) : tr('暂无回读参数');
+    draw(wave);
+    if (wave) el('meta').textContent += ' · ' + stamp(state.waveAt);
+  }
+
+  window.addEventListener('dm40-settings', () => {
+    if (!el('status')) return;
+    showError(...errors);
+    limitText();
+    paint();
+  });
 
   function draw(wave) {
     const plot = el('plot');
     if (!wave?.volts.length) {
       chart?.dispose();
       chart = null;
-      plot.textContent = '暂无波形';
+      plot.textContent = tr('暂无波形');
       el('meta').textContent = '';
       return;
     }
@@ -2251,23 +3251,23 @@ let openScope;
     const {volts, origin, step} = wave;
     const span = step * volts.length;
     const [scale, unit] = span < 0.001 ? [1e6,'µs'] : span < 1 ? [1e3,'ms'] : [1,'s'];
-    const css = getComputedStyle(root);
-    const color = key => css.getPropertyValue('--' + key).trim();
+    const {muted, line, mint, card, fg, gold} = DM40I18n.colors;
     const axis = {
-      type:'value', nameTextStyle:{color:color('muted')},
-      axisLabel:{color:color('muted'), hideOverlap:true, formatter:v => String(+v.toPrecision(6))},
-      splitLine:{lineStyle:{color:color('line')}}, axisLine:{onZero:false}
+      type:'value', nameTextStyle:{color:muted},
+      axisLabel:{color:muted, hideOverlap:true, formatter:v => String(+v.toPrecision(6))},
+      splitLine:{lineStyle:{color:line}}, axisLine:{onZero:false,lineStyle:{color:muted}}
     };
     chart.setOption({
       animation:false, grid:{left:6,right:34,top:32,bottom:8,containLabel:true},
       tooltip:{trigger:'axis', confine:true, renderMode:'richText',
+        backgroundColor:card, borderColor:line, textStyle:{color:fg}, axisPointer:{lineStyle:{color:gold}},
         formatter:items => items.length ? `${+items[0].value[0].toPrecision(7)} ${unit}   ${items[0].value[1]} V` : ''},
       xAxis:{...axis,name:unit,min:'dataMin',max:'dataMax',splitNumber:plot.clientWidth < 480 ? 3 : 7},
       yAxis:{...axis,name:'V',scale:true,splitNumber:5},
-      series:[{type:'line',showSymbol:volts.length === 1,lineStyle:{width:1.6},color:color('mint'),
+      series:[{type:'line',showSymbol:volts.length === 1,lineStyle:{width:1.6},color:mint,
         data:volts.map((v,i) => [(origin + i * step) * scale, v])}]
     });
-    el('meta').textContent = `${volts.length} 点 · 点间隔 ${+(step * scale).toPrecision(6)} ${unit}`;
+    el('meta').textContent = tr('{0} 点 · 点间隔 {1} {2}', volts.length, +(step * scale).toPrecision(6), unit);
   }
 
   function download() {
@@ -2283,13 +3283,13 @@ let openScope;
   let link, device, connection = 0;
   window.openDmBusy = () => !!link || busy;
 
-  async function disconnect(message = '') {
+  async function disconnect(...messages) {
     connection++;
     const old = link;
     device = link = null;
     stopAuto();
     render({}, true);
-    el('error').textContent = message;
+    showError(...messages);
     controls();
     await old?.close().catch(() => {});
   }
@@ -2347,11 +3347,11 @@ let openScope;
     clearTimeout(timer);
     busy = true;
     controls();
-    el('error').textContent = '';
+    showError();
     try {
       if (action === 'connect') return await connect();
       if (action === 'disconnect') {
-        if (state.output === false || confirm('断开不会关闭信号输出，确认继续？')) await disconnect();
+        if (state.output === false || confirm(tr('断开连接不会关闭信号输出，确认继续？'))) await disconnect();
         return;
       }
       if (!meter) return;
@@ -2370,7 +3370,7 @@ let openScope;
         case 'generator': await refreshGenerator(); break;
         case 'configure': {
           const g = parameters();
-          if (!valid() || !confirm('确认写入发生器参数？\n' + summary(g)) || !valid()) return;
+          if (!valid() || !confirm(tr('确认写入发生器参数？') + '\n' + summary(g)) || !valid()) return;
           next.generator = await meter.configure(g);
           next.output = false; // configure verified OUTP? with these settings.
           next.generatorAt = now();
@@ -2383,7 +3383,8 @@ let openScope;
           render(next, true);
           if (next.output) return;
           const g = next.generator;
-          if (!confirm('已确认接线和负载允许以下信号，开启输出？\n' + next.resource + '\n设备回读：' + summary(g)) || !valid()) return;
+          if (!confirm([tr('已确认接线和负载允许以下信号，开启输出？'), resourceName(next.resource),
+            tr('设备回读：{0}', summary(g))].join('\n')) || !valid()) return;
           const actual = await meter.readGenerator();
           if (Object.keys(g).some(k => g[k] !== actual[k]) || await meter.readOutput())
             throw Error('仪表参数或状态已变化，请重新读取。');
@@ -2399,12 +3400,11 @@ let openScope;
     } catch (error) {
       stopAuto();
       const msg = error.name === 'NotFoundError' ? '已取消选择或未发现设备。' : error.message;
-      if (error.fatal && id === connection) await disconnect(msg + ' 请检查仪表实际状态并重新连接。');
+      if (error.fatal && id === connection) await disconnect(msg, '请检查仪表实际状态并重新连接。');
       else {
         if (device && ['on','off','configure','generator'].includes(action))
           render({...state,output:null,generator:null}, true);
-        el('error').textContent = connection !== id && !link && action !== 'connect'
-          ? msg + ' 请核实仪表实际输出。' : msg;
+        showError(msg, connection !== id && !link && action !== 'connect' ? '请核实仪表实际输出。' : '');
       }
     } finally {
       busy = false;
@@ -2442,7 +3442,8 @@ const $=id=>document.getElementById(id);
 const text=(id,s)=>{const el=$(id);if(el.textContent!==s)el.textContent=s};
 const visible=(id,on)=>$(id).hidden=!on;
 const names={VDC:'直流电压',VAC:'交流电压','VDC+AC':'交直流电压',ADC:'直流电流',AAC:'交流电流','ADC+AC':'交直流电流',RES:'电阻',RES_ONLINE:'在线电阻',CAP:'电容',CONT:'通断',DIODE:'二极管',FREQ:'频率',TEMP:'温度'};
-const colors={trace:'#51e3bb',muted:'#95a0a6',grid:'#31373a',red:'#ff826c'};
+DM40I18n.mount();
+const colors=DM40I18n.colors;
 const clock=(t,ms=false)=>{const d=new Date(t);return d.toTimeString().slice(0,8)+(ms?'.'+String(d.getMilliseconds()).padStart(3,'0'):'')};
 const duration=ms=>{const s=Math.floor(ms/1000);return [Math.floor(s/60),s%60].map(n=>String(n).padStart(2,'0')).join(':')};
 const fmt=x=>Number.isFinite(x)?(Math.abs(x)>=1e6 || (Math.abs(x)<.0001&&x!==0)?x.toExponential(3):x.toFixed(8).replace(/(\.\d{4})0+$|0+$/, (end,fixed)=>fixed||'')):'—';
@@ -2450,14 +3451,19 @@ const row=(s,cls='')=>{let d=document.createElement('div');d.className=cls;d.tex
 const icons=()=>lucide.createIcons();
 const chart=echarts.init($('chart'),null,{renderer:'canvas'});
 let s,points=[],frames=[],freeze=false,paused=false,drag=false,tab='monitor',lastMode,alarmEvents=[],previous='',audio,toastTimer;
-const toast=m=>{text('toast',m);visible('toast',true);clearTimeout(toastTimer);toastTimer=setTimeout(()=>visible('toast',false),3500)};
+let toastSource,packetSummary,emptyPackets;
+function toast(m){
+ toastSource=typeof m==='function'?m:()=>DM40I18n.message(m);
+ text('toast',toastSource());visible('toast',true);
+ clearTimeout(toastTimer);toastTimer=setTimeout(()=>{visible('toast',false);toastSource=null},3500);
+}
 
 $('connect').onclick=()=>{
  if(openDmBusy())return toast('请先在 OpenDM40 页断开连接。');
  const b = session.bridge;
  if(b.state==='disconnected'){
   if(session.canReplace())session.meter.start();
- }else if(b.state!=='connected'||confirm('断开仪表并停止采集？本次数据仍可导出。'))session.meter.stop();
+ }else if(b.state!=='connected'||confirm(tr('断开仪表并停止采集？本次数据仍可导出。')))session.meter.stop();
 };
 $('sample').onclick=()=>action('demo');
 $('import').onclick=()=>$('file').click();
@@ -2470,16 +3476,16 @@ function action(key,options){return session.action(key,options)}
 function download(key){session.download(key)}
 $('export').onclick=()=>download('export');$('save').onclick=()=>download('recording');
 $('record').onclick=()=>action(s.recording?'finish':'record');
-$('clear').onclick=()=>{if(confirm('清空本次实时缓存和统计？未导出的实时读数将丢失。'))action('clear')};
+$('clear').onclick=()=>{if(confirm(tr('清空本次实时缓存和统计？未导出的实时读数将丢失。')))action('clear')};
 $('play').onclick=()=>action(s.playing?'pause':'play');
 $('speed').onchange=e=>action('speed',{value:+e.target.value});
 $('seek').oninput=e=>{drag=true;text('elapsed',duration(+e.target.value))};
 $('seek').onchange=async e=>{await action('seek',{value:+e.target.value});drag=false;render()};
-$('freeze').onclick=()=>{freeze=!freeze;text('freeze',freeze?'继续波形':'暂停波形');if(!freeze)plot(true)};
+$('freeze').onclick=()=>{freeze=!freeze;frozenPoints=freeze?points.slice():null;text('freeze',tr(freeze?'继续波形':'暂停波形'));if(!freeze)plot(true)};
 $('span').onchange=()=>plot(true);
 $('home').onclick=()=>plot(true);
-$('expand').onclick=()=>{document.querySelector('.wave').classList.toggle('full');chart.resize()};
-document.onkeydown=e=>{if(e.key==='Escape')document.querySelector('.wave').classList.remove('full')};
+$('expand').onclick=()=>{document.querySelector('.wave').classList.toggle('full');expandTitle();chart.resize()};
+document.onkeydown=e=>{if(e.key==='Escape'&&!document.querySelector('dialog[open]')){document.querySelector('.wave').classList.remove('full');expandTitle()}};
 for(const id of ['monitor','scopeTab','packets','openProtocol'])$(id).onclick=()=>{
  tab=id;
  visible('instrument',id==='monitor');visible('scopePanel',id==='scopeTab');
@@ -2490,17 +3496,22 @@ for(const id of ['monitor','scopeTab','packets','openProtocol'])$(id).onclick=()
  if(id==='scopeTab')openScope();
  visible('dashboard',id==='monitor');visible('raw',id==='packets');
  for(const n of ['monitor','scopeTab','packets','openProtocol'])$(n).classList.toggle('on',n===id);
- if(id==='monitor'){chart.resize();plot(true)}else if(id==='packets')raw();
+ if(id==='monitor'){chart.resize();plot(!freeze,true)}else if(id==='packets')raw();
 };
 $('filter').oninput=raw;
-$('stoplog').onclick=()=>{paused=!paused;text('stoplog',paused?'继续':'暂停');if(!paused)raw()};
+$('stoplog').onclick=()=>{paused=!paused;text('stoplog',tr(paused?'继续':'暂停'));if(!paused)raw()};
 function raw(){
  if(paused||!s)return;
  const q=$('filter').value.replace(/\s/g,'').toUpperCase();
- text('packetInfo','缓存 '+frames.length+' 帧 · 校验失败 '+s.failures);
+ packetSummary=[frames.length,s.failures];
  const rows=frames.filter(f=>f.hex.replace(/\s/g,'').includes(q)).reverse();
  $('rawList').replaceChildren(...rows.map(f=>row(clock(f.time,true)+'  RX  '+f.hex+'   '+(!f.ok?'CRC ERR':f.valid?'OK':'OTHER'),f.ok?'':'warn')));
- if(!rows.length)text('rawList',q?'没有匹配的帧':'暂无蓝牙接收报文');
+ emptyPackets=rows.length?'':q?'没有匹配的帧':'暂无蓝牙接收报文';
+ packetLabels();
+}
+function packetLabels(){
+ if(packetSummary)text('packetInfo',tr('缓存 {0} 帧 · 校验失败 {1}',...packetSummary));
+ if(emptyPackets)text('rawList',tr(emptyPackets));
 }
 const limits=()=>['low','high'].map(k=>$(k).value===''?null:+$(k).value);
 function status(p){
@@ -2512,7 +3523,7 @@ function status(p){
 function testAlarm(p){
  const st=status(p);
  if($('enabled').checked&&st!=='正常'&&st!==previous){
-  alarmEvents.unshift(clock(p.time)+'  '+st+'  '+p.text+' '+p.unit);
+  alarmEvents.unshift({at:clock(p.time),status:st,reading:p.text+' '+p.unit});
   alarmEvents.length=Math.min(50,alarmEvents.length);
   if(audio&&$('sound').checked){
    let tone=audio.createOscillator(),amp=audio.createGain();amp.gain.value=.09;tone.frequency.value=850;tone.connect(amp).connect(audio.destination);tone.start();tone.stop(audio.currentTime+.18);
@@ -2532,8 +3543,8 @@ for(const id of ['low','high','enabled'])$(id).onchange=()=>{
 function receive(data){
  s=data;
  if(s.reset){
-  points=s.samples.slice(-chartLimit);frames=[];previous='';alarmEvents=[];freeze=false;paused=false;
-  text('freeze','暂停波形');text('stoplog','暂停');
+  points=s.samples.slice(-chartLimit);frames=[];previous='';alarmEvents=[];freeze=false;frozenPoints=null;paused=false;
+  text('freeze',tr('暂停波形'));text('stoplog',tr('暂停'));
  }
  let switched=false;
  const tail=s.samples.at(-1);
@@ -2549,8 +3560,8 @@ function receive(data){
   testAlarm(p);
  }
  if(switched&&!s.reset){
-  freeze=false;text('freeze','暂停波形');
-  toast('已切换到'+(names[tail.mode]||tail.mode)+'，阈值已复位');
+  freeze=false;frozenPoints=null;text('freeze',tr('暂停波形'));
+  toast(()=>tr('已切换到{0}，阈值已复位',tr(names[tail.mode]||tail.mode)));
  }
  if(points.length>chartLimit)points.splice(0,points.length-chartLimit);
  frames=frames.concat(s.frames).slice(-250);
@@ -2561,64 +3572,69 @@ function render(refreshReadings=true){
  if(!s)return;
  const b=s.bridge,connected=b.state==='connected',live=s.source==='live',p=points.at(-1),unit=p?.unit||'',stats=s.stats;
  const label={connected:'断开仪表',disconnected:'连接仪表',connecting:'取消连接',scanning:'选择仪表'};
- $('connect').querySelector('span').textContent=label[b.state];
+ const connectLabel=tr(label[b.state]);
+ $('connect').querySelector('span').textContent=connectLabel;
+ $('connect').setAttribute('aria-label',connectLabel);
 
- $('connect').title=connected?'断开 '+b.device:'通过 Web Bluetooth 连接 DM40';
- text('signal',live?(connected?'实时采集':b.state==='connecting'?'正在连接':'已断开'):s.source==='demo'?'示例回放':'CSV 回放');
+ $('connect').title=connected?tr('断开 {0}',b.device):tr('通过 Web Bluetooth 连接 DM40');
+ text('signal',tr(live?(connected?'实时采集':b.state==='connecting'?'正在连接':'已断开'):s.source==='demo'?'示例回放':'CSV 回放'));
  $('signal').classList.toggle('active',live&&connected);
- text('src',live?(connected?b.device:'已停止采集'):(s.source==='demo'?'replay-test.csv':'CSV')+' · '+s.position+' / '+s.total);
- text('notice',s.message||b.error||'');visible('notice',!!(s.message||b.error));
+ text('src',live?(connected?b.device:tr('已停止采集')):(s.source==='demo'?'replay-test.csv':'CSV')+' · '+s.position+' / '+s.total);
+ text('notice',DM40I18n.message(s.message||b.error||''));visible('notice',!!(s.message||b.error));
  visible('playbar',!live);visible('livebar',live);visible('record',connected);visible('save',s.recorded&&!s.recording);
  visible('sample',s.source!=='demo'&&b.state==='disconnected');
  $('import').disabled=b.state!=='disconnected';$('export').disabled=!points.length;
- $('record').classList.toggle('busy',s.recording);$('record').querySelector('span').textContent=s.recording?'停止录制':'录制';
+ $('record').classList.toggle('busy',s.recording);$('record').querySelector('span').textContent=tr(s.recording?'停止录制':'录制');
  visible('clear',live&&!s.recording&&!!p);
- text('liveinfo',s.recording?'正在录制 · '+s.recorded+' 点':connected?'蓝牙采集 · '+s.total+' 点':'保留最后读数');
+ text('liveinfo',s.recording?tr('正在录制 · {0} 点',s.recorded):connected?tr('蓝牙采集 · {0} 点',s.total):tr('保留最后读数'));
  if(!live){
+  $('play').title=tr(s.playing?'暂停':'播放');
   if($('play').dataset.playing!==String(s.playing)){
-   $('play').dataset.playing=s.playing;$('play').title=s.playing?'暂停':'播放';
+   $('play').dataset.playing=s.playing;
    $('play').innerHTML=s.playing?'<i data-lucide="pause"></i>':'<i data-lucide="play"></i>';icons();
   }
   if(!drag){$('seek').max=Math.max(s.duration,1);$('seek').value=s.playhead;text('elapsed',duration(s.playhead))}
   text('duration',duration(s.duration));$('speed').value=s.speed===.5?'.5':String(s.speed);
  }
- text('mode',p?names[p.mode]||p.mode:'等待读数');text('kind',p?.mode||'');text('range',p?.range||'');text('unit',unit);
+ text('mode',tr(p?names[p.mode]||p.mode:'等待读数'));text('kind',p?.mode||'');text('range',p?.range||'');text('unit',unit);
  text('value',p?.text||'----');$('value').classList.toggle('warn',!!p&&status(p)!=='正常');
  updateControl(true);
  const d=s.deviceInfo;
- text('battery',d?('电量 '+d.batteryLevel+'/5'+(d.charging?' · 充电中':'')):'');
+ text('battery',d?(tr('电量 {0}/5',d.batteryLevel)+(d.charging?' · '+tr('充电中'):'')):'');
  $('secondary').replaceChildren(row(d?[d.hold?'HOLD':'',d.locked?'LOCK':'',d.secondaryText+d.secondaryUnit,d.thirdText+d.thirdUnit].filter(Boolean).join(' '):live?'BLE':'CSV'),row(p?clock(p.time,true):'--:--:--'));
  // Preserve table rows on playback ticks without new readings.
  if(!refreshReadings)return;
- text('count',stats.count+' 个样本');
+ text('count',tr('{0} 个样本',stats.count));
  for(const k of ['max','min','mean','delta']){
   const v=stats.count?fmt(k==='delta'?stats.max-stats.min:stats[k]):'—';
   const em=document.createElement('em');em.textContent=' '+unit;$(k).replaceChildren(v,em);$(k).title=v+' '+unit;
  }
- text('recent','最近 '+Math.min(100,points.length)+' 条');
+ text('recent',tr('最近 {0} 条',Math.min(100,points.length)));
  const lines=points.slice(-100).reverse().map(pt=>{
-  let tr=document.createElement('tr'),st=status(pt);
-  for(const v of [clock(pt.time,true),names[pt.mode]||pt.mode,pt.text+' '+pt.unit,pt.range,st])tr.insertCell().textContent=v;
-  if(st!=='正常')tr.lastChild.className='warn';return tr;
+  const line=document.createElement('tr'),st=status(pt);
+  for(const v of [clock(pt.time,true),tr(names[pt.mode]||pt.mode),pt.text+' '+pt.unit,pt.range,tr(st)])line.insertCell().textContent=v;
+  if(st!=='正常')line.lastChild.className='warn';return line;
  });
  $('lines').replaceChildren(...lines);
  document.querySelectorAll('#bounds span').forEach(el=>el.textContent=unit);
- text('alarms',!$('enabled').checked?'未启用':'已启用 · '+alarmEvents.length+' 条');
- $('alarmLog').replaceChildren(...(alarmEvents.length?alarmEvents.map(t=>row(t)):['暂无报警事件']));
+ text('alarms',!$('enabled').checked?tr('未启用'):tr('已启用 · {0} 条',alarmEvents.length));
+ $('alarmLog').replaceChildren(...(alarmEvents.length?alarmEvents.map(e=>row(e.at+'  '+tr(e.status)+'  '+e.reading)):[tr('暂无报警事件')]));
  fit();
 }
 function fit(){
  const w=$('value').parentElement.clientWidth-$('unit').offsetWidth-13;
  if(w>0)$('value').style.fontSize=Math.min(67,Math.floor(w/(Math.max(4,$('value').textContent.length)*.61)))+'px';
 }
-function plot(reset=false){
- if(tab!=='monitor'||freeze)return;
- const p=points.at(-1),windowMs=+$('span').value*1000;
- let start=points.length;
+let frozenPoints=null;
+function plot(reset=false,repaint=false){
+ if(tab!=='monitor'||(freeze&&!repaint))return;
+ const displayedPoints=frozenPoints??points;
+ const p=displayedPoints.at(-1),windowMs=+$('span').value*1000;
+ let start=displayedPoints.length;
  while(start>0){
-  const x=points[start-1];if(x.mode!==p.mode||x.unit!==p.unit||(windowMs&&p.time-x.time>windowMs))break;start--;
+  const x=displayedPoints[start-1];if(x.mode!==p.mode||x.unit!==p.unit||(windowMs&&p.time-x.time>windowMs))break;start--;
  }
- const values=points.slice(start).map(x=>[x.time,x.value]);
+ const values=displayedPoints.slice(start).map(x=>[x.time,x.value]);
  const valuesOnly=values.map(v=>v[1]).filter(v=>v!==null);
  const marks=$('enabled').checked?limits().filter(v=>v!=null):[];
  const ys=valuesOnly.concat(marks);let lo=ys.length?Math.min(...ys):0,hi=ys.length?Math.max(...ys):1;
@@ -2628,22 +3644,31 @@ function plot(reset=false){
  if(reset)chart.clear();
  chart.setOption({
   animation:false,grid:{top:25,left:6,right:22,bottom:9,containLabel:true},
-  tooltip:{trigger:'axis',confine:true,renderMode:'richText',backgroundColor:'#252c2f',borderColor:colors.grid,textStyle:{color:'#fff'},formatter:a=>a.length?clock(a[0].value[0],true)+'\n'+fmt(a[0].value[1])+' '+unit:''},
+  tooltip:{trigger:'axis',confine:true,renderMode:'richText',backgroundColor:colors.card,borderColor:colors.grid,textStyle:{color:colors.fg},formatter:a=>a.length?clock(a[0].value[0],true)+'\n'+fmt(a[0].value[1])+' '+unit:''},
   dataZoom:[{type:'inside',filterMode:'filter',zoomOnMouseWheel:true,moveOnMouseMove:true}],
   xAxis:{...axis,type:'time',splitNumber:$('chart').clientWidth>500?6:3,axisLabel:{...axis.axisLabel,formatter:t=>clock(t),margin:14}},
   yAxis:{...axis,type:'value',min:lo-pad,max:hi+pad,splitNumber:5,axisLabel:{...axis.axisLabel,formatter:n=>Number(n.toPrecision(7)).toString(),margin:12}},
   series:[{type:'line',showSymbol:values.length===1,symbol:'circle',symbolSize:6,clip:true,sampling:'lttb',data:values,
   lineStyle:{width:2.3,color:colors.trace},itemStyle:{color:colors.trace},
-  areaStyle:{color:new echarts.graphic.LinearGradient(0,0,0,1,[{offset:0,color:'#51e3bb55'},{offset:1,color:'#51e3bb04'}])},
-  markLine:{symbol:'none',silent:true,lineStyle:{color:colors.red},label:{position:'insideEndTop'},data:marks.map(yAxis=>({yAxis}))}}]
+  areaStyle:{color:new echarts.graphic.LinearGradient(0,0,0,1,[{offset:0,color:colors.trace+'55'},{offset:1,color:colors.trace+'04'}])},
+  markLine:{symbol:'none',silent:true,lineStyle:{color:colors.red},label:{position:'insideEndTop',color:colors.red},data:marks.map(yAxis=>({yAxis}))}}]
  });
 }
+function expandTitle(){ $('expand').title=tr(document.querySelector('.wave').classList.contains('full')?'收起波形':'展开波形') }
+window.addEventListener('dm40-settings',()=>{
+ render();expandTitle();packetLabels();
+ text('freeze',tr(freeze?'继续波形':'暂停波形'));
+ text('stoplog',tr(paused?'继续':'暂停'));
+ if(!$('toast').hidden)text('toast',toastSource());
+ text('sync',tr('纯网页版 · 本地处理'));
+ if(tab==='monitor'){chart.resize();plot(false,true)}
+});
 new ResizeObserver(()=>{if(tab==='monitor'){chart.resize();fit()}}).observe($('chart'));
 
 icons();
 const session=new LocalSession();
 $('sync').className='ok';
-text('sync','纯网页版 · 本地处理');
+text('sync',tr('纯网页版 · 本地处理'));
 text('clock',clock(Date.now()));
 setInterval(()=>text('clock',clock(Date.now())),1000);
 window.addEventListener('beforeunload',e=>{

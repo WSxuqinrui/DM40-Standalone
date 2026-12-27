@@ -87,7 +87,7 @@ class LocalSession {
     this.seek(this.duration);
   }
   canReplace() {
-    return !this.dirty || confirm('当前采集尚未导出，确认替换本次采集数据？');
+    return !this.dirty || confirm(tr('当前采集尚未导出，确认替换本次采集数据？'));
   }
   change(state) {
     this.bridge = state;
@@ -209,7 +209,7 @@ class LocalSession {
         this.reset('live');
         return this.emit(true);
       case 'record':
-        if (this.unsaved && !confirm('上次录制尚未下载，确认覆盖？')) return;
+        if (this.unsaved && !confirm(tr('上次录制尚未下载，确认覆盖？'))) return;
         this.capture = [];
         this.unsaved = false;
         this.recording = true;

@@ -1,4 +1,4 @@
-# DM40 Standalone v1.2.1 · 原厂 BLE 与 OpenDM40 双协议纯网页版
+# DM40 Standalone v1.2.2 · 原厂 BLE 与 OpenDM40 双协议纯网页版
 
 默认使用原厂 BLE，可在 OpenDM40 页通过 WebUSB 或经典蓝牙 SPP 连接已运行第三方固件的仪表。整个程序是一个 HTML 文件，不需要安装 .NET、启动服务或联网加载图表库。
 
@@ -22,6 +22,17 @@
 | iPhone Safari 或无法使用 Web Bluetooth 的浏览器 | 可尝试 CSV 回放。需要实时查看时，使用 [DM40-Web](https://github.com/WSxuqinrui/DM40-Web) 由 Windows 电脑连接仪表。 |
 
 局域网普通 HTTP 地址通常不能调用 Web Bluetooth。遇到无法选择设备时，检查浏览器支持、权限、仪表名称和占用情况。详情见 [Web Bluetooth](https://developer.chrome.com/docs/capabilities/bluetooth)。连续 10 秒没有有效测量帧时会断开，已采集数据仍可导出。回放文件最大 16 MiB、10 万行。
+
+## 语言与主题
+
+点击右上角的语言与调色板图标，在设置面板中切换界面语言和主题。默认使用简体中文和深色。设置立即生效，无需刷新或断开仪表。
+
+- **语言**　简体中文、English、Русский、日本語、Deutsch。
+- **主题**　深色、浅色、深海蓝、高对比度。选择“跟随系统”后，页面根据系统外观自动切换深浅色。
+- **本地偏好**　设置保存在当前浏览器中。禁用本地存储时，选择仅在当前页面有效。单文件内置全部语言和主题，不需要联网下载。
+- **数据格式**　切换语言保留原始报文、SCPI 命令与应答，以及 CSV 表头、数值和单位格式。设备、浏览器或操作系统返回的原始错误可能保留原语言。
+
+![语言与主题设置](docs/appearance.png)
 
 ## 原厂协议与示波分析
 
@@ -82,7 +93,7 @@
 
 ```sh
 node src/Dm40.Static/build.cjs
-node --test tests/wire.test.cjs tests/session.test.cjs tests/dm40-scope.test.cjs tests/scpi.test.cjs tests/scpi-link.test.cjs
+node --test tests/wire.test.cjs tests/session.test.cjs tests/dm40-scope.test.cjs tests/i18n.test.cjs tests/scpi.test.cjs tests/scpi-link.test.cjs
 ```
 
 输出为根目录的 `DM40-Direct.html`。可选的浏览器测试需要 Playwright 和 Chromium：

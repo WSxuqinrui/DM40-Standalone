@@ -60,6 +60,7 @@ async function run() {
       return await fs.readFile(await (await event).path(),'utf8');
     };
     await wait('count','64 个样本');
+    await require('./appearance.cjs')(browser,page.url());
     for(const width of [1440,768,390,320]){
       await page.setViewportSize({width,height:900});
       await page.waitForTimeout(180);
@@ -175,6 +176,18 @@ async function run() {
     await page.click('#enabled');
     assert.match(await read('alarmLog'),/超上限/);
     await page.click('#record');
+    await page.click('#freeze');
+    const frozen=await page.evaluate(()=>chart.getOption().series[0].data);
+    await page.click('#preferences');
+    await page.selectOption('#language','en');
+    await page.check('[name=theme][value=light]');
+    assert.equal(await read('signal'),'Live');
+    assert.equal(await read('record'),'Stop recording');
+    assert.match(await read('alarmLog'),/Above limit/);
+    assert.deepEqual(await page.evaluate(()=>chart.getOption().series[0].data),frozen);
+    await page.selectOption('#language','zh-CN');
+    await page.check('[name=theme][value=dark]');
+    await page.click('#preferencesClose');
     await page.evaluate(()=>{
       fake.send(0,4,12500);
       fake.send(10,24,10000);
